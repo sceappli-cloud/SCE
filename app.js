@@ -543,9 +543,11 @@ function Appli() {
     ${S.voirSalarie && html`<div class="demo" style="display:flex;justify-content:space-between;align-items:center;gap:8px">Vue salarié : vous voyez l'application comme un salarié la verra.<button class="btn sm" onClick=${() => maj(s => { s.voirSalarie = false; })}>Revenir</button></div>`}
     ${!S.online && html`<div class="offbar">Pas de réseau : vos saisies restent sur le téléphone et partiront au retour du réseau.</div>`}
     ${S.reconnexion && html`<div class="offbar" style="display:flex;justify-content:space-between;align-items:center;gap:8px">Reconnexion nécessaire pour envoyer vos saisies.<button class="btn sm" onClick=${reconnecter}>Se reconnecter</button></div>`}
+    <div class="corps">
     <main class="main" key=${S.nav.length + cur.s + (cur.id || '')}><${Vue} ...${cur}/></main>
     <nav class="nav">${tabs.map(([k, l, ic]) => html`<button class=${S.tab === k ? 'on' : ''} onClick=${() => onglet(k)}>${ic}${l}</button>`)}
       <button class=${(S.tab === 'plus' || (S.sheet && S.sheet.kind === 'plus')) ? 'on' : ''} onClick=${() => ouvrir('plus')}>${I.menu}Plus</button></nav>
+    </div>
     <${Fenetre}/>
     ${S.toast && html`<div class="toast" role="status">${S.toast}</div>`}
   </div>`;

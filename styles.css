@@ -155,3 +155,29 @@ pre.csv{background:var(--surface2);border-radius:10px;padding:10px;font-family:v
 .htile.off{cursor:default;opacity:.75}
 .htile.off .pill{position:absolute;top:12px;right:12px}
 .login{min-height:100%}
+
+/* ---------- Ordinateur : plein écran, menu à gauche, tout un peu plus grand ---------- */
+.corps{flex:1;min-height:0;display:flex;flex-direction:column}
+@media (min-width:1000px){
+  .app{max-width:none;border:none}
+  .top{padding-block:14px!important;padding-inline:28px!important}
+  .top img{height:34px}
+  .corps{flex-direction:row}
+  .nav{order:-1;flex-direction:column;justify-content:flex-start;align-items:stretch;width:230px;flex-shrink:0;border-top:none;border-right:1px solid var(--line);padding:18px 12px!important;gap:4px}
+  .nav button{flex-direction:row;justify-content:flex-start;gap:14px;min-height:54px;padding:0 16px;border-radius:12px;font-size:16px;width:100%}
+  .nav button.on{background:var(--brand-soft)}
+  .nav svg{width:24px;height:24px}
+  .main{padding:32px 40px;align-items:center;zoom:1.12}
+  .main>*{width:min(100%,1080px)}
+  .home-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+  .htile{min-height:170px;padding:20px}
+  .htile.wide{grid-column:auto}
+  .soon{grid-template-columns:repeat(4,minmax(0,1fr))}
+  h1.ttl{font-size:34px}
+  .sheet-bg{align-items:center;justify-content:center}
+  .sheet{max-width:600px;border-radius:20px;max-height:88%;padding:22px 22px 26px}
+  .toast{left:auto;right:28px;bottom:28px;max-width:440px}
+  .login{max-width:520px;margin:0 auto;width:100%}
+  .demo,.offbar{padding-inline:28px}
+}
+@media (min-width:1600px){ .main{zoom:1.25} }
