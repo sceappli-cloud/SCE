@@ -119,6 +119,7 @@ async function vider() {
       if (jetonExpire(r)) { reconnecter(); break; }
       S.outbox.shift(); envoye = true; await sauver();
       if (!r.ok) toast('Non enregistré : ' + r.message);
+      else if (r.agenda) toast(r.agenda);
     }
     if (envoye && !S.outbox.length && navigator.onLine && !S.reconnexion) await recharger();
   } finally { S.syncing = false; rerender(); }
@@ -645,7 +646,6 @@ function FVRdv({ sh }) {
   const [date, setDate] = useState(''); const [cr, setCr] = useState('Matin'); const [qui, setQui] = useState(v.conducteur || ''); const [garage, setGarage] = useState('');
   const ok = async () => {
     const data = { id: x.id, date, creneau: cr, qui, garage: garage.trim() };
-    if (navigator.onLine) { const r = await direct('vdemande.rdv', data); if (r && r.ok) { fermer(); toast(r.agenda || 'RDV enregistré et ajouté à l’agenda Google'); } return; }
     enfiler('vdemande.rdv', data, d => Object.assign(d.demandesVehicule.find(y => y.id === x.id), { statut: 'rdv', rdvDate: date, rdvCreneau: cr, rdvQui: qui, garage: garage.trim() })); fermer(); toast('RDV enregistré');
   };
   return html`<${Entete} titre=${'RDV garage · ' + v.immat}/>
@@ -979,12 +979,7 @@ function FPlanifier({ sh }) {
   const ok = async () => {
     const data = { id: i.id, jours: sel, creneau: cr, tech1: t1, tech2: t2 !== t1 ? t2 : '' };
     const local = d => { const x = d.interventions.find(y => y.id === i.id); Object.assign(x, { jours: sel.join(','), creneau: cr, tech1: t1, tech2: data.tech2 }); if (x.statut === 'aplanifier') x.statut = 'planifiee'; };
-    if (navigator.onLine && i.numero) {
-      setEnvoi(true); const r = await direct('intervention.planifier', data); setEnvoi(false);
-      if (r && r.ok) { fermer(); toast(r.agenda || 'Planifié et ajouté aux agendas Google'); }
-      return;
-    }
-    enfiler('intervention.planifier', data, local); fermer(); toast('Planifié');
+    enfiler('intervention.planifier', data, local); fermer(); toast('Planifié : ajout aux agendas Google en arrière-plan');
   };
   const retirer = () => { enfiler('intervention.deplanifier', { id: i.id }, d => { const x = d.interventions.find(y => y.id === i.id); x.jours = ''; x.creneau = ''; if (x.statut === 'planifiee') x.statut = 'aplanifier'; }); fermer(); toast('Retirée du planning'); };
   return html`<${Entete} titre=${'Planifier · ' + nomClient(i.client)}/>
