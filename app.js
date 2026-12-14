@@ -1,7 +1,8 @@
 /*
- * SCE — application de terrain (lots 1 et 2).
+ * SCE — application de terrain (lots 1 à 4).
  * Lot 1 : accueil à tuiles, mon profil, fiches de l'équipe et documents, alertes, clients et contacts, utilisateurs, paramètres.
  * Lot 2 : affaires, notes et dictée, fichiers, liste à faire / à commander, suivi de chantier, véhicules.
+ * Lots 3 et 4 : interventions, visites pour devis, bons signés ou validés par mail, planning et agenda Google.
  * Les saisies sont gardées sur l'appareil et envoyées au serveur dès que le réseau est là (file d'attente « outbox »).
  */
 (() => {
@@ -249,6 +250,12 @@ function alertes() {
   (S.data.documents || []).filter(docAlerte).forEach(d => out.push({ grp: 'Documents à renouveler', t: nomU(d.utilisateur) + ' · ' + d.type, sub: d.detail, pill: docEtat(d), go: () => go('profil', { id: d.utilisateur }) }));
   (S.data.demandesVehicule || []).filter(x => x.statut !== 'fait').forEach(x => { const v = (S.data.vehicules || []).find(y => y.id === x.vehicule) || {}; out.push({ grp: 'Véhicules', t: (v.immat || '') + ' · ' + x.type, sub: [x.km && x.km + ' km', x.description].filter(Boolean).join(' · '), pill: x.statut === 'rdv' ? ['RDV le ' + quand(x.rdvDate), 'p-blue'] : ['À traiter', x.type === 'Problème signalé' ? 'p-red' : 'p-gray'], go: () => go('vehicules') }); });
   (S.data.taches || []).filter(t => t.type === 'commande' && !oui(t.fait)).forEach(t => { const a = affaire(t.affaire) || {}; out.push({ grp: 'À commander · ' + (t.fournisseur || 'sans fournisseur'), t: t.texte + (t.quantite ? ' × ' + t.quantite : ''), sub: (t.reference ? 'Réf. ' + t.reference + ' · ' : '') + (a.titre || '') + ' · ' + ((client(a.client) || {}).nom || ''), pill: ['À commander', 'p-amber'], go: () => go('affaire', { id: t.affaire }) }); });
+  const itv = liste('interventions');
+  itv.filter(i => i.statut === 'aplanifier').forEach(i => out.push({ grp: 'À planifier', t: nomClient(i.client), sub: String(i.description).slice(0, 80), pill: i.urgence === 'urgente' ? ['Urgent', 'p-red'] : estVisite(i) ? ['Visite pour devis', 'p-violet'] : ['À planifier', 'p-amber'], go: () => go('intervention', { id: i.id }) }));
+  itv.filter(i => i.statut === 'devis_afaire').forEach(i => out.push({ grp: 'Devis à faire', t: nomClient(i.client), sub: String(i.description).slice(0, 80), pill: ['Devis à faire', 'p-amber'], go: () => go('intervention', { id: i.id }) }));
+  itv.filter(i => i.statut === 'terminee').forEach(i => out.push({ grp: 'Terminées : à passer « À facturer »', t: nomClient(i.client), sub: i.numero + ' · ' + String(i.description).slice(0, 60), pill: ['Terminée', 'p-green'], go: () => go('intervention', { id: i.id }) }));
+  itv.filter(i => i.statut === 'afacturer').forEach(i => out.push({ grp: 'À facturer dans Essabora', t: nomClient(i.client), sub: i.numero + (i.os ? ' · OS ' + i.os : ''), pill: ['À facturer', 'p-red'], go: () => go('intervention', { id: i.id }) }));
+  liste('bons').filter(b => b.mode === 'mail' && !b.valideLe).forEach(b => { const i = intervention(b.intervention) || {}; out.push({ grp: 'Bons pas encore validés par le client', t: nomClient(i.client), sub: b.numero + ' · envoyé le ' + quand(b.date), pill: ['En attente', 'p-amber'], go: () => go('intervention', { id: b.intervention }) }); });
   return out;
 }
 
@@ -256,14 +263,16 @@ function Accueil() {
   const m = moi(), d = new Date(), admin = estAdmin();
   const mesAlertes = (S.data.documents || []).filter(x => x.utilisateur === m.id && docAlerte(x)).length;
   const al = admin ? alertes().length : 0;
+  const rdvAuj = rdvDuJour(iso(new Date()), m.id).length;
   return html`
     <div style="display:flex;flex-direction:column;gap:2px">
       <span class="sub">${JOURS_L[d.getDay()]} ${d.getDate()} ${MOIS[d.getMonth()]}</span>
       <h1 class="ttl">Bonjour ${m.prenom}</h1>
     </div>
+    <button class="big" onClick=${() => ouvrir('intervention', {})}><span class="ic">${I.plus}</span><span style="display:flex;flex-direction:column;gap:3px"><b style="font-size:16.5px">Nouvelle demande</b><span style="font-size:12.5px;opacity:.9">Intervention ou visite pour devis, en moins d’une minute</span></span></button>
     <div class="home-grid">
       <button class="htile" onClick=${() => go('profil', {})}>${mesAlertes > 0 && html`<span class="badge">${mesAlertes}</span>`}<span class="ic">${I.user}</span><b>Mon profil</b><small>${mesAlertes ? mesAlertes + ' document(s) à renouveler' : 'Infos, tailles, documents'}</small></button>
-      <div class="htile off" aria-disabled="true"><span class="ic">${I.cal}</span><b>Calendrier</b><small>Arrive avec le lot 4</small><span class="pill p-gray">Bientôt</span></div>
+      <button class="htile" onClick=${() => onglet('planning')}><span class="ic">${I.cal}</span><b>Calendrier</b><small>${rdvAuj ? rdvAuj + ' rendez-vous aujourd’hui' : 'Rien pour vous aujourd’hui'}</small></button>
       <button class=${'htile' + (admin ? '' : ' wide')} onClick=${() => onglet('chantiers')}><span class="ic">${I.hard}</span><b>Chantiers</b><small>Affaires, suivi de chantier, clients</small></button>
       ${admin && html`<button class="htile al" onClick=${() => go('alertes')}>${al > 0 && html`<span class="badge">${al}</span>`}<span class="ic">${I.bell}</span><b>Alertes</b><small>${al ? al + ' à traiter' : 'Rien à traiter'}</small></button>`}
     </div>
@@ -273,7 +282,7 @@ function Accueil() {
 
 function Alertes() {
   const items = alertes(), groupes = [...new Set(items.map(x => x.grp))];
-  return html`<${Retour}/><h1 class="ttl">Alertes</h1><span class="sub">Tout ce qui attend une action d'un administrateur. Les devis et la facturation s'ajouteront avec les prochains lots.</span>
+  return html`<${Retour}/><h1 class="ttl">Alertes</h1><span class="sub">Tout ce qui attend une action d'un administrateur.</span>
     ${groupes.length === 0 && html`<div class="empty">Rien à traiter.</div>`}
     ${groupes.map(g => { const l = items.filter(x => x.grp === g); return html`<section class="list"><div style="padding:12px 14px 4px;display:flex;justify-content:space-between"><h2 class="sec">${g}</h2><span class="pill p-red">${l.length}</span></div>
       ${l.map(x => html`<button class="row" onClick=${x.go}><span class="grow"><span class="t">${x.t}</span>${x.sub && html`<span class="sub">${x.sub}</span>`}${Pill(x.pill)}</span>${I.chev}</button>`)}</section>`; })}`;
@@ -354,6 +363,7 @@ function Client({ id }) {
       <label class="switch"><input type="checkbox" checked=${oui(c.kmFactures)} onChange=${() => bascule('kmFactures')}/> Kilomètres facturés</label></div>
     <div style="display:flex;justify-content:space-between;align-items:center"><h2 class="sec">Affaires · ${affs.length}</h2><button class="btn sm" onClick=${() => ouvrir('affaire', { client: id })}>+ Affaire</button></div>
     <div class="list">${affs.length ? affs.map(a => html`<button class="row" onClick=${() => go('affaire', { id: a.id })}><span class="grow"><span class="t">${a.titre}</span><span class="sub">${a.numero || 'numéro en attente'}</span>${Pill(ST_AFF[a.statut] || ST_AFF.chiffrage)}</span>${I.chev}</button>`) : html`<div class="empty">Aucune affaire pour ce client.</div>`}</div>
+    <${SectionItv} clientId=${id}/>
     <div style="display:flex;justify-content:space-between;align-items:center"><h2 class="sec">Contacts · ${contacts.length}</h2><button class="btn sm" onClick=${() => ouvrir('contact', { client: id })}>+ Contact</button></div>
     <div class="list">${contacts.length ? contacts.map(x => html`<button class="row" onClick=${() => ouvrir('contact', { client: id, id: x.id })}><span class="grow"><span class="t">${x.nom || x.email}</span>
       <span class="sub">${[x.fonction, x.site].filter(Boolean).join(' · ') || '—'}</span><span class="sub">${[x.tel, x.email].filter(Boolean).join(' · ')}</span>${oui(x.recoitBons) && Pill(['Reçoit les bons', 'p-green'])}</span>${I.chev}</button>`)
@@ -367,7 +377,12 @@ function Parametres() {
     <div class="list"><${Ligne} t="Utilisateurs" sub="Qui peut se connecter, rôles" onClick=${() => go('utilisateurs')}/></div>
     <div class="card form" style="padding:14px">
       <label class="switch"><input type="checkbox" checked=${test} onChange=${() => enfiler('parametres.enregistrer', { modeTestMails: test ? 'non' : 'oui' }, d => { d.parametres.modeTestMails = test ? 'non' : 'oui'; })}/> Mode test pour les mails</label>
-      <span class="sub">Tant qu'il est activé, les bons, PV et récapitulatifs ne partent pas chez les clients : ils arrivent seulement chez les administrateurs. Utilisé à partir du lot 3.</span></div>
+      <span class="sub">Tant qu'il est activé, les bons, PV et récapitulatifs ne partent pas chez les clients : ils arrivent seulement chez les administrateurs. Activé pour vos essais : désactivez-le quand tout est prêt.</span></div>
+    <div class="card form" style="padding:14px"><h2 class="sec">En-tête des bons PDF</h2>
+      <span class="sub">SCE · 4 rue Cantley, 25290 Ornans · 06 76 390 390 · sce.cyresylvain@gmail.com</span>
+      <label class="f" for="pa-s">SIRET<input id="pa-s" class="in" value=${p.siret || ''} onChange=${e => enfiler('parametres.enregistrer', { siret: e.target.value.trim() }, d => { d.parametres.siret = e.target.value.trim(); })}/></label>
+      <label class="f" for="pa-t">N° de TVA intracommunautaire<input id="pa-t" class="in" value=${p.tva || ''} onChange=${e => enfiler('parametres.enregistrer', { tva: e.target.value.trim() }, d => { d.parametres.tva = e.target.value.trim(); })}/></label>
+      <span class="sub">Laissés vides, ils n'apparaissent pas sur les bons.</span></div>
     <div class="note">Tarifs, forfaits et listes modifiables arriveront avec le lot 5.</div>`;
 }
 
@@ -416,7 +431,7 @@ function Chantiers() {
     <div class="list">${res.length ? res.map(a => { const reste = liste('taches').filter(t => t.affaire === a.id && !oui(t.fait)).length;
       return html`<button class="row" onClick=${() => go('affaire', { id: a.id })}><span class="grow"><span class="t">${a.titre}</span><span class="sub">${(client(a.client) || {}).nom || a.client} · ${a.numero || 'numéro en attente'}${reste ? ' · ' + reste + ' à faire' : ''}</span>${Pill(ST_AFF[a.statut] || ST_AFF.chiffrage)}</span>${I.chev}</button>`; })
       : html`<div class="empty">Aucune affaire${q || st !== 'tout' ? ' pour ce filtre' : ''}. Créez la première avec le bouton rouge.</div>`}</div>
-    <div class="note">Les demandes d'intervention et les visites pour devis arrivent avec le lot 3.</div>`;
+`;
 }
 
 function FAffaire({ sh }) {
@@ -447,9 +462,10 @@ function Affaire({ id }) {
   const setStatut = st => enfiler('affaire.modifier', { id, statut: st }, d => { const x = d.affaires.find(y => y.id === id); x.statut = st; x.maj = maintenantLocal(); });
   const tabs = [['notes', 'Notes'], ['suivi', 'Suivi'], ['fichiers', 'Fichiers' + (nbFichiers ? ' · ' + nbFichiers : '')], ['taches', 'À faire' + (reste ? ' · ' + reste : '')]];
   return html`<${Retour}/>
-    <div style="display:flex;flex-direction:column;gap:6px"><span class="sub">${a.numero || 'Numéro attribué à la synchronisation'} · <button class="back" style="display:inline;padding:0;min-height:0;color:var(--brand-text)" onClick=${() => go('client', { id: a.client })}>${c.nom}</button></span><h1 class="ttl">${a.titre}</h1></div>
+    <div style="display:flex;flex-direction:column;gap:6px"><span class="sub">${a.numero || 'Numéro attribué à la synchronisation'} · <button class="back" style="display:inline;padding:0;min-height:0;color:var(--brand-text);text-align:left" onClick=${() => go('client', { id: a.client })}>${c.nom}</button></span><h1 class="ttl">${a.titre}</h1></div>
     <div class="chips" role="group" aria-label="Statut de l'affaire">${Object.entries(ST_AFF).map(([k, v]) => html`<button class=${'chip' + (a.statut === k ? ' on' : '')} aria-pressed=${a.statut === k} onClick=${() => setStatut(k)}>${v[0]}</button>`)}</div>
     ${a.dossierUrl && html`<a class="btn sm" style="align-self:flex-start;text-decoration:none" href=${a.dossierUrl} target="_blank" rel="noopener">Ouvrir le dossier Drive</a>`}
+    <${SectionItv} affaireId=${id}/>
     <div class="tabs">${tabs.map(([k, l]) => html`<button class=${onglet_ === k ? 'on' : ''} onClick=${() => setOnglet(k)}>${l}</button>`)}</div>
     ${onglet_ === 'notes' && html`<${Notes} cible=${id}/>`}
     ${onglet_ === 'suivi' && html`<${Suivi} a=${a}/>`}
@@ -627,14 +643,18 @@ function FVDemande({ sh }) {
 function FVRdv({ sh }) {
   const x = liste('demandesVehicule').find(y => y.id === sh.id); const v = liste('vehicules').find(y => y.id === x.vehicule);
   const [date, setDate] = useState(''); const [cr, setCr] = useState('Matin'); const [qui, setQui] = useState(v.conducteur || ''); const [garage, setGarage] = useState('');
-  const ok = () => { enfiler('vdemande.rdv', { id: x.id, date, creneau: cr, qui, garage: garage.trim() }, d => Object.assign(d.demandesVehicule.find(y => y.id === x.id), { statut: 'rdv', rdvDate: date, rdvCreneau: cr, rdvQui: qui, garage: garage.trim() })); fermer(); toast('RDV enregistré'); };
+  const ok = async () => {
+    const data = { id: x.id, date, creneau: cr, qui, garage: garage.trim() };
+    if (navigator.onLine) { const r = await direct('vdemande.rdv', data); if (r && r.ok) { fermer(); toast(r.agenda || 'RDV enregistré et ajouté à l’agenda Google'); } return; }
+    enfiler('vdemande.rdv', data, d => Object.assign(d.demandesVehicule.find(y => y.id === x.id), { statut: 'rdv', rdvDate: date, rdvCreneau: cr, rdvQui: qui, garage: garage.trim() })); fermer(); toast('RDV enregistré');
+  };
   return html`<${Entete} titre=${'RDV garage · ' + v.immat}/>
     <span class="sub">${x.type}${x.km ? ' · ' + x.km + ' km' : ''} · ${v.conducteur ? 'conducteur : ' + nomU(v.conducteur) : 'véhicule commun'}</span>
     <label class="f" for="vr-d">Date du rendez-vous <span class="pill p-red">Obligatoire</span><input id="vr-d" class="in" type="date" value=${date} onInput=${e => setDate(e.target.value)}/></label>
     <div class="f">Créneau<div class="chips">${CRENEAUX_RDV.map(c => html`<button class=${'chip' + (cr === c ? ' on' : '')} onClick=${() => setCr(c)}>${c}</button>`)}</div></div>
     <label class="f" for="vr-q">Qui emmène le véhicule ? <span class="pill p-red">Obligatoire</span><select id="vr-q" class="in" value=${qui} onChange=${e => setQui(e.target.value)}><option value="">Choisir une personne</option>${S.data.utilisateurs.filter(u => u.actif).map(u => html`<option value=${u.id}>${u.prenom} ${u.nom}</option>`)}</select></label>
     <label class="f" for="vr-g">Garage (facultatif)<input id="vr-g" class="in" placeholder="Ex. : Garage du Centre, Ornans" value=${garage} onInput=${e => setGarage(e.target.value)}/></label>
-    <span class="sub">Avec le lot 4, le rendez-vous s'ajoutera aussi au calendrier et à l'agenda Google de cette personne.</span>
+    <span class="sub">Le rendez-vous s'ajoute au planning et à l'agenda Google de cette personne.</span>
     <button class="btn pri full" disabled=${!date || !qui} onClick=${ok}>Valider le RDV</button>`;
 }
 
@@ -654,10 +674,408 @@ function FVFait({ sh }) {
     <button class="btn pri full" disabled=${envoi} onClick=${ok}>${envoi ? 'Envoi…' : 'Enregistrer'}</button>`;
 }
 
+/* ====================================================================== */
+/* ---------- Lots 3 et 4 : interventions, visites pour devis, bons, planning ---------- */
+const ST_INT = { aplanifier: ['À planifier', 'p-amber'], planifiee: ['Planifiée', 'p-blue'], encours: ['En cours', 'p-violet'], terminee: ['Terminée', 'p-green'], afacturer: ['À facturer', 'p-red'], facturee: ['Facturée', 'p-gray'] };
+const ST_VIS = { aplanifier: ['Visite à planifier', 'p-amber'], planifiee: ['Visite planifiée', 'p-blue'], devis_afaire: ['Devis à faire', 'p-amber'], devis_fait: ['Devis fait', 'p-violet'], devis_signe: ['Devis signé', 'p-green'], devis_refuse: ['Devis refusé', 'p-gray'] };
+const CRENEAUX = ['Matin', 'Après-midi', 'Journée', 'Soir'];
+const intervention = id => liste('interventions').find(i => i.id === id);
+const estVisite = i => i.categorie === 'visite';
+const stItv = i => (estVisite(i) ? ST_VIS : ST_INT)[i.statut] || ['?', 'p-gray'];
+const joursDe = i => String(i.jours || '').split(',').filter(Boolean);
+const equipe = i => [i.tech1, i.tech2].filter(Boolean);
+const nomClient = id => (client(id) || {}).nom || id;
+const peutIntervenir = i => estAdmin() || [i.tech1, i.tech2, i.creePar].includes(moi().id);
+const jourCourt = j => { const d = fromIso(j); return JOURS_L[d.getDay()].slice(0, 3).toLowerCase() + '. ' + pad(d.getDate()) + '/' + pad(d.getMonth() + 1); };
+const ajouterJours = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const ouvre = d => d.getDay() !== 0 && d.getDay() !== 6;
+const Maj = s => s.charAt(0).toUpperCase() + s.slice(1);
+const heureMaintenant = () => { const d = new Date(); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+const lienCarte = a => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(a);
+const ErreurNote = ({ t }) => t ? html`<div class="note" role="alert" style="background:var(--brand-soft);color:var(--brand-text)">${t}</div>` : null;
+
+/** Tout ce qui apparaît au planning un jour donné : interventions, visites, RDV garage. */
+function rdvDuJour(j, qui) {
+  const out = [];
+  liste('interventions').filter(i => joursDe(i).includes(j) && (!qui || equipe(i).includes(qui))).forEach(i => out.push({
+    cle: i.id, creneau: i.creneau, nom: nomClient(i.client), cls: estVisite(i) ? 'rdv' : i.urgence === 'urgente' ? 'urg' : '', i,
+    sub: [i.adresse, equipe(i).join(' + ')].filter(Boolean).join(' · '), go: () => go('intervention', { id: i.id }),
+  }));
+  liste('demandesVehicule').filter(x => x.statut === 'rdv' && x.rdvDate === j && (!qui || x.rdvQui === qui)).forEach(x => {
+    const v = liste('vehicules').find(y => y.id === x.vehicule) || {};
+    out.push({ cle: x.id, creneau: x.rdvCreneau || 'Journée', nom: 'Garage · ' + (v.immat || ''), cls: 'veh', sub: [x.type, x.garage, x.rdvQui].filter(Boolean).join(' · '), go: () => go('vehicules') });
+  });
+  return out.sort((a, b) => CRENEAUX.indexOf(a.creneau) - CRENEAUX.indexOf(b.creneau));
+}
+
+/* ---------- Choix d'un client (recherche) ---------- */
+function ChoixClient({ cid, setCid, fixe }) {
+  const [q, setQ] = useState('');
+  const c = cid ? client(cid) : null;
+  const res = q.length < 2 ? [] : liste('clients').filter(x => (x.nom + ' ' + x.ville + ' ' + x.id).toLowerCase().includes(q.toLowerCase())).slice(0, 6);
+  if (c) return html`<div class="card" style="padding:12px 14px;display:flex;gap:10px;align-items:center"><span style="flex:1;min-width:0"><b>${c.nom}</b><br/><span class="sub">${[c.adresse, c.cp, c.ville].filter(Boolean).join(' ')}</span></span>${!fixe && html`<button class="btn sm" onClick=${() => { setCid(''); setQ(''); }}>Changer</button>`}</div>`;
+  return html`<label class="f" for="cc-q">Client<input id="cc-q" class="in" autocomplete="off" placeholder="Nom, ville ou code…" value=${q} onInput=${e => setQ(e.target.value)}/></label>
+    ${res.length > 0 && html`<div class="list">${res.map(x => html`<button class="row" onClick=${() => setCid(x.id)}><span class="grow"><span class="t">${x.nom}</span><span class="sub">${[x.type, x.ville].filter(Boolean).join(' · ')}</span></span></button>`)}</div>`}
+    ${q.length >= 2 && !res.length && html`<div class="note">Aucun client trouvé. Vérifiez l'orthographe.</div>`}`;
+}
+
+/* ---------- Nouvelle intervention / visite pour devis ---------- */
+function FIntervention({ sh }) {
+  const a0 = sh.affaire ? affaire(sh.affaire) : null;
+  const [cat, setCat] = useState(sh.categorie || 'intervention');
+  const [cid, setCid_] = useState(sh.client || (a0 && a0.client) || '');
+  const [aff, setAff] = useState(sh.affaire || '');
+  const [adresse, setAdresse] = useState(''); const [desc, setDesc] = useState(''); const [urg, setUrg] = useState('normale'); const [os, setOs] = useState('');
+  const [fichiers, setFichiers] = useState([]); const [envoi, setEnvoi] = useState(false); const [err, setErr] = useState('');
+  const c = cid ? client(cid) : null;
+  const setCid = id => { setCid_(id); const x = client(id); setAdresse(x ? [x.adresse, x.cp, x.ville].filter(Boolean).join(' ') : ''); if (!sh.affaire) setAff(''); };
+  useEffect(() => { if (c && !adresse) setAdresse([c.adresse, c.cp, c.ville].filter(Boolean).join(' ')); }, []);
+  const visite = cat === 'visite';
+  const affs = cid ? liste('affaires').filter(a => a.client === cid && a.statut !== 'refuse') : [];
+  const osManquant = !visite && c && oui(c.osObligatoire) && !os.trim();
+  const ok = async () => {
+    setErr('');
+    const id = uid();
+    const data = { id, categorie: cat, client: cid, affaire: aff, adresse: adresse.trim(), description: desc.trim(), urgence: visite ? 'normale' : urg, os: os.trim() };
+    if (visite && !aff) data.nouvelleAffaire = { id: uid(), titre: desc.trim().split('\n')[0].slice(0, 80) };
+    const local = d => {
+      d.interventions = d.interventions || [];
+      d.interventions.unshift(Object.assign({}, data, { numero: '', statut: 'aplanifier', tech1: estAdmin() ? '' : moi().id, tech2: '', jours: '', creneau: '', creePar: moi().id, creeLe: maintenantLocal(), maj: maintenantLocal(), affaire: aff || (data.nouvelleAffaire ? data.nouvelleAffaire.id : '') }));
+      if (data.nouvelleAffaire) { d.affaires = d.affaires || []; d.affaires.unshift({ id: data.nouvelleAffaire.id, numero: '', client: cid, titre: data.nouvelleAffaire.titre, statut: 'chiffrage', creePar: moi().id, creeLe: maintenantLocal(), maj: maintenantLocal() }); }
+    };
+    if (!fichiers.length) enfiler('intervention.creer', data, local);
+    else {
+      setEnvoi(true);
+      const r = await direct('intervention.creer', data);
+      if (!r || !r.ok) { setEnvoi(false); setErr(r ? r.message : 'Pas de réseau : enregistrez sans les fichiers, et ajoutez-les plus tard depuis la fiche.'); return; }
+      for (const f of fichiers) { try { const lu = await lireFichier(f); await direct('fichier.ajouter', { id: uid(), cible: id, categorie: 'intervention', nom: lu.nom, mime: lu.mime, base64: lu.base64 }); } catch (e) { toast(e.message); } }
+      setEnvoi(false);
+    }
+    maj(s => { s.sheet = null; s.nav.push({ s: 'intervention', id }); });
+    toast(visite ? 'Visite pour devis créée' : 'Intervention créée');
+  };
+  return html`<${Entete} titre=${visite ? 'Nouvelle visite pour devis' : 'Nouvelle intervention'}/>
+    <div class="seg"><button class=${'chip' + (!visite ? ' on' : '')} onClick=${() => setCat('intervention')}>Intervention</button><button class=${'chip' + (visite ? ' on' : '')} onClick=${() => setCat('visite')}>Rendez-vous (visite pour devis)</button></div>
+    <${ChoixClient} cid=${cid} setCid=${setCid} fixe=${!!sh.client || !!sh.affaire}/>
+    ${c && html`<label class="f" for="ni-a">Affaire${visite ? '' : ' (facultatif)'}<select id="ni-a" class="in" value=${aff} onChange=${e => setAff(e.target.value)}>
+        <option value="">${visite ? 'Nouvelle affaire, créée automatiquement' : 'Aucune (dépannage isolé)'}</option>${affs.map(a => html`<option value=${a.id} selected=${aff === a.id}>${(a.numero ? a.numero + ' · ' : '') + a.titre}</option>`)}</select></label>
+      <label class="f" for="ni-ad">Adresse du chantier<input id="ni-ad" class="in" value=${adresse} onInput=${e => setAdresse(e.target.value)}/></label>`}
+    <label class="f" for="ni-d">${visite ? 'Objet de la visite' : 'Description de la demande'}<textarea id="ni-d" class="in" placeholder=${visite ? 'Ex. : Devis éclairage LED de l’atelier' : 'Ex. : Le disjoncteur général saute dès qu’on lance le compresseur'} value=${desc} onInput=${e => setDesc(e.target.value)}></textarea></label>
+    <${Dicter} set=${setDesc}/>
+    ${!visite && html`<div class="f">Urgence<div class="seg"><button class=${'chip' + (urg === 'normale' ? ' on' : '')} onClick=${() => setUrg('normale')}>Normale</button><button class=${'chip' + (urg === 'urgente' ? ' on' : '')} onClick=${() => setUrg('urgente')}>Urgente</button></div></div>
+      <label class="f" for="ni-os">N° d'ordre de service ou bon de commande ${c && oui(c.osObligatoire) ? html`<span class="pill p-red">Obligatoire pour ce client</span>` : '(facultatif)'}<input id="ni-os" class="in" value=${os} onInput=${e => setOs(e.target.value)}/></label>`}
+    <div class="f">Photos ou documents (facultatif)<div class="btns"><label class="btn sm" style="flex:1">Prendre une photo<input type="file" accept="image/*" capture="environment" hidden onChange=${e => { setFichiers(p => [...p, ...e.target.files]); e.target.value = ''; }}/></label>
+      <label class="btn sm" style="flex:1">Joindre un fichier<input type="file" multiple hidden onChange=${e => { setFichiers(p => [...p, ...e.target.files]); e.target.value = ''; }}/></label></div>
+      ${fichiers.length > 0 && html`<span class="sub">${fichiers.map(f => f.name).join(', ')} · il faut du réseau pour les envoyer</span>`}</div>
+    <${ErreurNote} t=${err}/>
+    <button class="btn pri full" disabled=${envoi || !c || !desc.trim() || osManquant} onClick=${ok}>${envoi ? 'Envoi…' : visite ? 'Créer la visite' : 'Créer l’intervention'}</button>
+    ${!estAdmin() && html`<span class="sub">Un administrateur la planifiera.</span>`}`;
+}
+
+/* ---------- Fiche intervention ---------- */
+function Intervention({ id }) {
+  const i = intervention(id); const [ong, setOng] = useState('bons');
+  if (!i) return html`<${Retour}/><div class="empty">Intervention introuvable.</div>`;
+  const admin = estAdmin(), visite = estVisite(i), moiTech = peutIntervenir(i);
+  const c = client(i.client) || { nom: i.client };
+  const a = i.affaire ? affaire(i.affaire) : null;
+  const origine = i.origine ? intervention(i.origine) : null;
+  const travaux = visite ? liste('interventions').find(x => x.origine === i.id) : null;
+  const bons = liste('bons').filter(b => b.intervention === id).sort((x, y) => String(y.date + y.numero).localeCompare(String(x.date + x.numero)));
+  const nbFichiers = liste('fichiers').filter(f => f.cible === id && f.categorie === 'intervention').length;
+  const statut = (st, extra) => {
+    const local = d => {
+      const x = d.interventions.find(y => y.id === id); x.statut = st === 'fait' ? 'devis_afaire' : st; if (extra && extra.facture) x.facture = extra.facture;
+      const corr = { fait: 'chiffrage', devis_fait: 'attente', devis_signe: 'encours', devis_refuse: 'refuse' };
+      if (visite && x.affaire && corr[st]) { const af = d.affaires.find(y => y.id === x.affaire); if (af) af.statut = corr[st]; }
+      if (st === 'devis_signe' && extra && extra.travauxId) d.interventions.unshift({ id: extra.travauxId, numero: '', categorie: 'intervention', affaire: i.affaire, client: i.client, adresse: i.adresse, description: 'Travaux suite à la visite ' + i.numero, urgence: 'normale', os: i.os, statut: 'aplanifier', tech1: i.tech1, tech2: '', jours: '', creneau: '', origine: i.id, creePar: moi().id, creeLe: maintenantLocal() });
+    };
+    enfiler('intervention.statut', Object.assign({ id, statut: st }, extra || {}), local);
+  };
+  const signer = () => { const t = uid(); statut('devis_signe', { travauxId: t }); toast('Devis signé : travaux créés « À planifier »'); if (admin) ouvrir('planifier', { id: t }); };
+  const actions = [];
+  if (admin && (visite ? ['aplanifier', 'planifiee'].includes(i.statut) : !['afacturer', 'facturee'].includes(i.statut))) actions.push(html`<button class="btn dark" onClick=${() => ouvrir('planifier', { id })}>${joursDe(i).length ? 'Déplacer / modifier le planning' : 'Planifier'}</button>`);
+  if (!visite) {
+    if (moiTech && ['aplanifier', 'planifiee', 'encours', 'terminee'].includes(i.statut)) actions.push(html`<button class="btn pri" onClick=${() => ouvrir('bon', { id })}>Faire le bon de passage</button>`);
+    if (moiTech && i.statut === 'encours') actions.push(html`<button class="btn" onClick=${() => ouvrir('confirmer', { texte: 'Marquer l’intervention terminée ?', ok: () => statut('terminee') })}>Marquer terminée</button>`);
+    if (admin && i.statut === 'terminee') actions.push(html`<button class="btn" onClick=${() => statut('afacturer')}>Passer à « À facturer »</button>`);
+    if (admin && i.statut === 'afacturer') actions.push(html`<button class="btn" onClick=${() => ouvrir('facture', { id })}>Marquer facturée…</button>`);
+  } else {
+    if (moiTech && ['aplanifier', 'planifiee'].includes(i.statut)) actions.push(html`<button class="btn pri" onClick=${() => ouvrir('confirmer', { texte: 'Visite faite ? Elle passera à « Devis à faire ». Pensez à mettre vos notes et photos avant.', ok: () => { statut('fait'); toast('Visite faite : devis à faire'); } })}>Visite faite</button>`);
+    if (admin && i.statut === 'devis_afaire') actions.push(html`<button class="btn" onClick=${() => statut('devis_fait')}>Devis fait</button>`);
+    if (admin && i.statut === 'devis_fait') actions.push(html`<button class="btn pri" onClick=${() => ouvrir('confirmer', { texte: 'Devis signé ? L’intervention des travaux sera créée « À planifier ».', ok: signer })}>Devis signé</button>`,
+      html`<button class="btn" onClick=${() => ouvrir('confirmer', { texte: 'Devis refusé ? Le dossier sera clos (historique conservé).', ok: () => statut('devis_refuse') })}>Devis refusé</button>`);
+    if (travaux && admin && travaux.statut === 'aplanifier') actions.push(html`<button class="btn pri" onClick=${() => ouvrir('planifier', { id: travaux.id })}>Planifier les travaux</button>`);
+  }
+  const tabs = visite ? [['notes', 'Notes'], ['fichiers', 'Photos' + (nbFichiers ? ' · ' + nbFichiers : '')]] : [['bons', 'Bons' + (bons.length ? ' · ' + bons.length : '')], ['notes', 'Notes'], ['fichiers', 'Photos' + (nbFichiers ? ' · ' + nbFichiers : '')]];
+  const ongEff = tabs.some(t => t[0] === ong) ? ong : tabs[0][0];
+  return html`<${Retour}/>
+    <div style="display:flex;flex-direction:column;gap:6px">
+      <span style="display:flex;gap:6px;flex-wrap:wrap">${Pill(stItv(i))}${visite && Pill(['Visite pour devis', 'p-violet'])}${i.urgence === 'urgente' && Pill(['Urgent', 'p-red'])}</span>
+      <span class="sub">${i.numero || 'Numéro attribué à la synchronisation'}${i.facture ? ' · facture ' + i.facture : ''}</span>
+      <h1 class="ttl"><button class="back" style="display:inline;padding:0;min-height:0;font:inherit;color:inherit" onClick=${() => go('client', { id: i.client })}>${c.nom}</button></h1></div>
+    <div class="card" style="padding:14px"><dl class="kv">
+      <dt>Demande</dt><dd style="white-space:pre-wrap">${i.description || '—'}</dd>
+      <dt>Adresse</dt><dd>${i.adresse ? html`<a href=${lienCarte(i.adresse)} target="_blank" rel="noopener" style="color:var(--brand-text)">${i.adresse}</a>` : '—'}</dd>
+      ${i.os && html`<dt>N° OS</dt><dd>${i.os}</dd>`}
+      <dt>Quand</dt><dd>${joursDe(i).length ? joursDe(i).map(jourCourt).join(', ') + ' · ' + i.creneau : 'Pas encore planifiée'}</dd>
+      <dt>Équipe</dt><dd>${equipe(i).length ? equipe(i).map(nomU).join(' + ') : 'À choisir à la planification'}</dd>
+      ${a && html`<dt>Affaire</dt><dd><button class="back" style="display:inline;padding:0;min-height:0;color:var(--brand-text);text-align:left" onClick=${() => go('affaire', { id: a.id })}>${(a.numero ? a.numero + ' · ' : '') + a.titre}</button></dd>`}
+      ${origine && html`<dt>Visite</dt><dd><button class="back" style="display:inline;padding:0;min-height:0;color:var(--brand-text);text-align:left" onClick=${() => go('intervention', { id: origine.id })}>${origine.numero || 'Visite pour devis'} · notes et photos</button></dd>`}
+      ${travaux && html`<dt>Travaux</dt><dd><button class="back" style="display:inline;padding:0;min-height:0;color:var(--brand-text);text-align:left" onClick=${() => go('intervention', { id: travaux.id })}>${travaux.numero || 'Intervention'} · ${stItv(travaux)[0]}</button></dd>`}
+    </dl>${moiTech && html`<button class="btn sm" style="margin-top:10px" onClick=${() => ouvrir('modifint', { id })}>Modifier</button>`}</div>
+    ${actions.length > 0 && html`<div style="display:flex;flex-direction:column;gap:8px">${actions}</div>`}
+    ${!visite && !moiTech && html`<div class="note">Seuls les techniciens de l'intervention et les administrateurs font les bons.</div>`}
+    <div class="tabs">${tabs.map(([k, l]) => html`<button class=${ongEff === k ? 'on' : ''} onClick=${() => setOng(k)}>${l}</button>`)}</div>
+    ${ongEff === 'bons' && html`<div class="list">${bons.length ? bons.map(b => html`<div class="row" style="cursor:default;align-items:flex-start"><span class="grow">
+        <span class="t">${b.numero} · ${quand(b.date)}${b.arrivee ? ' · ' + b.arrivee + '–' + b.depart : ''}</span><span class="sub">${b.auteur} · ${String(b.travaux).slice(0, 90)}</span>
+        ${b.valideLe ? Pill([b.mode === 'mail' ? 'Validé par mail (' + b.validePar + ')' : 'Signé par ' + (b.signataire || 'le client'), 'p-green']) : Pill(['En attente de validation par mail', 'p-amber'])}
+        <span class="btns" style="margin-top:6px">${b.pdfId !== undefined && html`<button class="btn sm" onClick=${() => ouvrir('voir', { id: b.id, action: 'bon.lire', titre: b.numero })}>Voir le PDF</button>`}
+          ${!b.valideLe && moiTech && html`<button class="btn sm" onClick=${() => direct('bon.relancer', { id: b.id }).then(r => r && r.ok && toast('Relance : ' + r.envoi))}>Renvoyer le mail</button>`}</span></span></div>`)
+      : html`<div class="empty">Aucun bon pour l'instant.</div>`}</div>`}
+    ${ongEff === 'notes' && html`<${Notes} cible=${id}/>`}
+    ${ongEff === 'fichiers' && html`<${Fichiers} cible=${id} categorie="intervention"/>`}`;
+}
+
+function FModifInt({ sh }) {
+  const i = intervention(sh.id);
+  const [f, setF] = useState({ description: i.description || '', adresse: i.adresse || '', os: i.os || '', urgence: i.urgence || 'normale' });
+  const set = (k, v) => setF(Object.assign({}, f, { [k]: v }));
+  const ok = () => { enfiler('intervention.modifier', Object.assign({ id: i.id }, f), d => Object.assign(d.interventions.find(x => x.id === i.id), f)); fermer(); toast('Enregistré'); };
+  return html`<${Entete} titre="Modifier"/>
+    <label class="f" for="mi-d">Description<textarea id="mi-d" class="in" value=${f.description} onInput=${e => set('description', e.target.value)}></textarea></label>
+    <label class="f" for="mi-a">Adresse<input id="mi-a" class="in" value=${f.adresse} onInput=${e => set('adresse', e.target.value)}/></label>
+    ${!estVisite(i) && html`<label class="f" for="mi-o">N° d'ordre de service<input id="mi-o" class="in" value=${f.os} onInput=${e => set('os', e.target.value)}/></label>
+      <div class="f">Urgence<div class="seg"><button class=${'chip' + (f.urgence === 'normale' ? ' on' : '')} onClick=${() => set('urgence', 'normale')}>Normale</button><button class=${'chip' + (f.urgence === 'urgente' ? ' on' : '')} onClick=${() => set('urgence', 'urgente')}>Urgente</button></div></div>`}
+    <button class="btn pri full" onClick=${ok}>Enregistrer</button>`;
+}
+
+function FFacture({ sh }) {
+  const [n, setN] = useState('');
+  const ok = () => { enfiler('intervention.statut', { id: sh.id, statut: 'facturee', facture: n.trim() }, d => Object.assign(d.interventions.find(x => x.id === sh.id), { statut: 'facturee', facture: n.trim() })); fermer(); toast('Marquée facturée'); };
+  return html`<${Entete} titre="Marquer facturée"/>
+    <label class="f" for="fa-n">N° de facture Essabora<input id="fa-n" class="in" placeholder="Ex. : FA-2026-0312" value=${n} onInput=${e => setN(e.target.value)}/></label>
+    <button class="btn pri full" disabled=${!n.trim()} onClick=${ok}>Valider</button>`;
+}
+
+/* ---------- Signature à l'écran ---------- */
+function Signature({ onChange }) {
+  const ref = useRef(null); const st = useRef({ dessin: false, vide: true });
+  useEffect(() => {
+    const cv = ref.current, r = cv.getBoundingClientRect(), k = window.devicePixelRatio || 1;
+    cv.width = r.width * k; cv.height = r.height * k;
+    const g = cv.getContext('2d'); g.scale(k, k); g.lineWidth = 2.4; g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = '#111';
+    const pos = e => { const b = cv.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+    const bas = e => { e.preventDefault(); cv.setPointerCapture(e.pointerId); st.current.dessin = true; const [x, y] = pos(e); g.beginPath(); g.moveTo(x, y); g.lineTo(x + .1, y + .1); g.stroke(); };
+    const bouge = e => { if (!st.current.dessin) return; e.preventDefault(); const [x, y] = pos(e); g.lineTo(x, y); g.stroke(); };
+    const haut = () => { if (!st.current.dessin) return; st.current.dessin = false; st.current.vide = false; onChange(exporter()); };
+    const exporter = () => { const o = document.createElement('canvas'); o.width = 600; o.height = Math.round(600 * cv.height / cv.width); const og = o.getContext('2d'); og.fillStyle = '#fff'; og.fillRect(0, 0, o.width, o.height); og.drawImage(cv, 0, 0, o.width, o.height); return o.toDataURL('image/png').split(',')[1]; };
+    cv.addEventListener('pointerdown', bas); cv.addEventListener('pointermove', bouge); cv.addEventListener('pointerup', haut); cv.addEventListener('pointercancel', haut);
+    cv.effacer = () => { g.clearRect(0, 0, cv.width, cv.height); st.current.vide = true; onChange(''); };
+    return () => { cv.removeEventListener('pointerdown', bas); cv.removeEventListener('pointermove', bouge); cv.removeEventListener('pointerup', haut); cv.removeEventListener('pointercancel', haut); };
+  }, []);
+  return html`<div style="display:flex;flex-direction:column;gap:6px"><canvas ref=${ref} class="sig" style="background:#fff" aria-label="Zone de signature du client"></canvas>
+    <button type="button" class="btn sm" style="align-self:flex-end" onClick=${() => ref.current.effacer()}>Effacer la signature</button></div>`;
+}
+
+/* ---------- Bon de passage ---------- */
+function FBon({ sh }) {
+  const i = intervention(sh.id); const c = client(i.client) || { nom: i.client };
+  const [f, setF] = useState({ date: iso(new Date()), arrivee: '', depart: heureMaintenant(), travaux: '', termine: false });
+  const [mat, setMat] = useState([]); const [md, setMd] = useState(''); const [mq, setMq] = useState('1');
+  const [photos, setPhotos] = useState([]); const [envoiPhoto, setEnvoiPhoto] = useState('');
+  const [mode, setMode] = useState('signature'); const [sig, setSig] = useState(''); const [signataire, setSignataire] = useState('');
+  const contacts = liste('contacts').filter(x => x.client === i.client && x.email);
+  const proposes = [...(c.email ? [{ email: c.email.toLowerCase(), nom: 'Adresse principale', coche: !contacts.some(x => oui(x.recoitBons)) }] : []), ...contacts.map(x => ({ email: x.email.toLowerCase(), nom: x.nom + (x.fonction ? ' · ' + x.fonction : ''), coche: oui(x.recoitBons) }))]
+    .filter((x, n, t) => t.findIndex(y => y.email === x.email) === n);
+  const [dest, setDest] = useState(proposes.filter(x => x.coche).map(x => x.email));
+  const [nouv, setNouv] = useState(''); const [ajFiche, setAjFiche] = useState(true); const [confirme, setConfirme] = useState(false);
+  const set = (k, v) => setF(Object.assign({}, f, { [k]: v }));
+  const setTrav = fn => setF(p => Object.assign({}, p, { travaux: typeof fn === 'function' ? fn(p.travaux) : fn }));
+  const nouvOk = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(nouv.trim());
+  const tous = [...dest, ...(nouvOk ? [nouv.trim().toLowerCase()] : [])];
+  const addMat = () => { if (!md.trim()) return; setMat([...mat, { d: md.trim(), q: mq.trim() || '1' }]); setMd(''); setMq('1'); };
+  const ajouterPhotos = async e => {
+    const fs = [...e.target.files]; e.target.value = ''; if (!fs.length) return;
+    for (let n = 0; n < fs.length; n++) {
+      setEnvoiPhoto('Envoi photo ' + (n + 1) + '/' + fs.length + '…');
+      try { const lu = await lireFichier(fs[n]); const id = uid(); const r = await direct('fichier.ajouter', { id, cible: i.id, categorie: 'intervention', nom: 'Bon ' + f.date + ' ' + lu.nom, mime: lu.mime, base64: lu.base64 }); if (r && r.ok) setPhotos(p => [...p, id]); else break; }
+      catch (err) { toast(err.message); break; }
+    }
+    setEnvoiPhoto('');
+  };
+  const pret = f.travaux.trim() && f.arrivee && (mode === 'signature' ? !!sig : tous.length > 0) && confirme;
+  const ok = () => {
+    const id = uid();
+    const data = { id, intervention: i.id, date: f.date, arrivee: f.arrivee, depart: f.depart, travaux: f.travaux.trim(), materiel: mat, photos, mode, signataire: signataire.trim(), signature: mode === 'signature' ? sig : '', destinataires: tous, termine: f.termine };
+    if (nouvOk && ajFiche) enfiler('contact.enregistrer', { id: uid(), client: i.client, nom: '', fonction: '', tel: '', email: nouv.trim().toLowerCase(), site: '', recoitBons: true }, d => { d.contacts.push({ id: uid(), client: i.client, nom: '', email: nouv.trim().toLowerCase(), recoitBons: 'oui' }); });
+    enfiler('bon.creer', data, d => {
+      d.bons = d.bons || []; d.bons.unshift({ id, numero: 'Bon en cours d’envoi', intervention: i.id, date: f.date, auteur: moi().id, arrivee: f.arrivee, depart: f.depart, travaux: data.travaux, mode, signataire: data.signataire, valideLe: mode === 'signature' ? maintenantLocal() : '', validePar: mode === 'signature' ? data.signataire : '', termine: f.termine ? 'oui' : 'non' });
+      const x = d.interventions.find(y => y.id === i.id); if (f.termine) x.statut = 'terminee'; else if (['aplanifier', 'planifiee'].includes(x.statut)) x.statut = 'encours';
+    });
+    fermer(); toast(navigator.onLine ? 'Bon enregistré : PDF et mails en cours d’envoi' : 'Bon gardé sur le téléphone : il partira au retour du réseau');
+  };
+  return html`<${Entete} titre="Bon de passage"/>
+    <span class="sub">${c.nom} · ${i.numero}</span>
+    <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
+      <label class="f" for="bn-d">Date<input id="bn-d" class="in" type="date" value=${f.date} onInput=${e => set('date', e.target.value)}/></label>
+      <label class="f" for="bn-a">Arrivée<input id="bn-a" class="in" type="time" value=${f.arrivee} onInput=${e => set('arrivee', e.target.value)}/></label>
+      <label class="f" for="bn-p">Départ<input id="bn-p" class="in" type="time" value=${f.depart} onInput=${e => set('depart', e.target.value)}/></label></div>
+    <label class="f" for="bn-t">Travaux réalisés<textarea id="bn-t" class="in" placeholder="Décrivez ou dictez les travaux." value=${f.travaux} onInput=${e => set('travaux', e.target.value)}></textarea></label>
+    <${Dicter} set=${setTrav}/>
+    <div class="f">Matériel posé
+      ${mat.length > 0 && html`<div class="list">${mat.map((m, n) => html`<div class="row" style="cursor:default;padding:8px 12px"><span class="grow">${m.d}</span><b>${m.q}</b><button class="x" style="width:32px;height:32px;font-size:14px" aria-label=${'Retirer ' + m.d} onClick=${() => setMat(mat.filter((_, k) => k !== n))}>×</button></div>`)}</div>`}
+      <div style="display:grid;grid-template-columns:minmax(0,1fr) 64px auto;gap:6px"><input class="in" aria-label="Matériel" placeholder="Ex. : Disjoncteur 2P 16 A" value=${md} onInput=${e => setMd(e.target.value)}/><input class="in" aria-label="Quantité" value=${mq} onInput=${e => setMq(e.target.value)}/><button class="btn" onClick=${addMat}>Ajouter</button></div></div>
+    <div class="f">Photos avant / après${photos.length ? ' · ' + photos.length + ' envoyée(s)' : ''}
+      <div class="btns"><label class="btn sm" style="flex:1">Prendre une photo<input type="file" accept="image/*" capture="environment" hidden disabled=${!!envoiPhoto} onChange=${ajouterPhotos}/></label>
+        <label class="btn sm" style="flex:1">Choisir des photos<input type="file" accept="image/*" multiple hidden disabled=${!!envoiPhoto} onChange=${ajouterPhotos}/></label></div>
+      <span class="sub">${envoiPhoto || 'Il faut du réseau pour les photos. Elles apparaîtront dans le PDF.'}</span></div>
+    <label class="switch"><input type="checkbox" checked=${f.termine} onChange=${() => set('termine', !f.termine)}/> Travaux terminés (sinon : un autre passage est prévu)</label>
+    <h2 class="sec">Validation du client</h2>
+    <div class="seg"><button class=${'chip' + (mode === 'signature' ? ' on' : '')} onClick=${() => setMode('signature')}>Signature sur l'écran</button><button class=${'chip' + (mode === 'mail' ? ' on' : '')} onClick=${() => setMode('mail')}>Client absent : par mail</button></div>
+    ${mode === 'signature' ? html`<${Signature} onChange=${setSig}/><input class="in" aria-label="Nom du signataire" placeholder="Nom du signataire" value=${signataire} onInput=${e => setSignataire(e.target.value)}/>`
+      : html`<span class="sub">Le client reçoit le bon en PDF avec un bouton « Je valide ». La validation s'enregistre ici.</span>`}
+    <div class="f">Envoyer le bon à
+      ${proposes.length ? html`<div class="list">${proposes.map(x => html`<label class="row" style="cursor:pointer"><input type="checkbox" checked=${dest.includes(x.email)} onChange=${() => { setConfirme(false); setDest(dest.includes(x.email) ? dest.filter(y => y !== x.email) : [...dest, x.email]); }}/><span class="grow"><span class="t">${x.email}</span><span class="sub">${x.nom}</span></span></label>`)}</div>`
+        : html`<span class="sub">Aucune adresse sur la fiche client.</span>`}
+      <input class="in" type="email" inputmode="email" aria-label="Autre adresse" placeholder="Autre adresse e-mail" value=${nouv} onInput=${e => { setConfirme(false); setNouv(e.target.value); }}/>
+      ${nouvOk && html`<label class="switch"><input type="checkbox" checked=${ajFiche} onChange=${() => setAjFiche(!ajFiche)}/> Ajouter ce contact à la fiche client</label>`}
+      <label class="switch" style="font-weight:600"><input type="checkbox" checked=${confirme} onChange=${() => setConfirme(!confirme)}/> ${tous.length ? 'Je confirme l’envoi à : ' + tous.join(', ') : mode === 'mail' ? 'Il faut au moins une adresse pour la validation par mail' : 'Je confirme : sans adresse, le bon part seulement aux administrateurs'}</label></div>
+    ${oui((S.data.parametres || {}).modeTestMails) && html`<div class="note">Mode test : le mail client arrivera chez les administrateurs à la place du client.</div>`}
+    <button class="btn pri full" disabled=${!pret} onClick=${ok}>${mode === 'signature' ? 'Valider le bon signé' : 'Envoyer pour validation par mail'}</button>
+    ${!pret && html`<span class="sub">À remplir : ${[!f.arrivee && 'heure d’arrivée', !f.travaux.trim() && 'travaux', mode === 'signature' && !sig && 'signature', mode === 'mail' && !tous.length && 'adresse', !confirme && 'confirmation des destinataires'].filter(Boolean).join(', ')}.</span>`}`;
+}
+
+/* ---------- Calendrier de sélection (planification) ---------- */
+function CalSelection({ sel, setSel, charge }) {
+  const [mois, setMois] = useState(() => { const d = sel.length ? fromIso(sel[0]) : aujourdhui(); return new Date(d.getFullYear(), d.getMonth(), 1); });
+  const [dernier, setDernier] = useState(null);
+  const debut = ajouterJours(mois, -((mois.getDay() + 6) % 7));
+  const cases = Array.from({ length: 42 }, (_, n) => ajouterJours(debut, n));
+  const toucher = j => {
+    if (sel.includes(j)) { setSel(sel.filter(x => x !== j)); setDernier(null); return; }
+    if (sel.length === 1 && dernier === sel[0]) {
+      const [a, b] = [sel[0], j].sort(); const out = [];
+      for (let d = fromIso(a); iso(d) <= b; d = ajouterJours(d, 1)) if (ouvre(d) || iso(d) === a || iso(d) === b) out.push(iso(d));
+      setSel(out); setDernier(null); return;
+    }
+    setSel([...sel, j].sort()); setDernier(sel.length === 0 ? j : null);
+  };
+  return html`<div style="display:flex;flex-direction:column;gap:8px">
+    <div style="display:flex;align-items:center;justify-content:space-between"><button class="btn sm" aria-label="Mois précédent" onClick=${() => setMois(new Date(mois.getFullYear(), mois.getMonth() - 1, 1))}>${I.left}</button>
+      <b>${Maj(MOIS[mois.getMonth()])} ${mois.getFullYear()}</b><button class="btn sm" aria-label="Mois suivant" style="transform:scaleX(-1)" onClick=${() => setMois(new Date(mois.getFullYear(), mois.getMonth() + 1, 1))}>${I.left}</button></div>
+    <div class="month">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map(x => html`<span class="sub" style="text-align:center;font-weight:700;border:none;background:none;min-height:0">${x}</span>`)}
+      ${cases.map(d => { const j = iso(d), n = charge(j); return html`<button class=${(j === iso(aujourdhui()) ? 'today ' : '') + (d.getMonth() !== mois.getMonth() ? 'out ' : '') + (sel.includes(j) ? 'sel' : '')} aria-pressed=${sel.includes(j)} aria-label=${jourCourt(j)} onClick=${() => toucher(j)}>${d.getDate()}${n ? html`<i>${n} RDV</i>` : ''}</button>`; })}</div>
+    <span class="sub">Un jour touché = ce jour. Un 2ᵉ jour = tous les jours ouvrés entre les deux. Toucher un jour choisi le retire, toucher un autre jour l'ajoute seul.</span>
+    ${sel.length > 0 && html`<span class="sub" style="color:var(--ink)"><b>${sel.length} jour${sel.length > 1 ? 's' : ''} :</b> ${sel.map(jourCourt).join(', ')}</span>`}</div>`;
+}
+
+function FPlanifier({ sh }) {
+  const i = intervention(sh.id);
+  const [sel, setSel] = useState(joursDe(i)); const [cr, setCr] = useState(i.creneau || 'Matin');
+  const [t1, setT1] = useState(i.tech1 || ''); const [t2, setT2] = useState(i.tech2 || ''); const [envoi, setEnvoi] = useState(false);
+  const users = S.data.utilisateurs.filter(u => u.actif);
+  const charge = j => rdvDuJour(j).filter(x => x.cle !== i.id).length;
+  const ok = async () => {
+    const data = { id: i.id, jours: sel, creneau: cr, tech1: t1, tech2: t2 !== t1 ? t2 : '' };
+    const local = d => { const x = d.interventions.find(y => y.id === i.id); Object.assign(x, { jours: sel.join(','), creneau: cr, tech1: t1, tech2: data.tech2 }); if (x.statut === 'aplanifier') x.statut = 'planifiee'; };
+    if (navigator.onLine && i.numero) {
+      setEnvoi(true); const r = await direct('intervention.planifier', data); setEnvoi(false);
+      if (r && r.ok) { fermer(); toast(r.agenda || 'Planifié et ajouté aux agendas Google'); }
+      return;
+    }
+    enfiler('intervention.planifier', data, local); fermer(); toast('Planifié');
+  };
+  const retirer = () => { enfiler('intervention.deplanifier', { id: i.id }, d => { const x = d.interventions.find(y => y.id === i.id); x.jours = ''; x.creneau = ''; if (x.statut === 'planifiee') x.statut = 'aplanifier'; }); fermer(); toast('Retirée du planning'); };
+  return html`<${Entete} titre=${'Planifier · ' + nomClient(i.client)}/>
+    <span class="sub">${estVisite(i) ? 'Visite pour devis · ' : ''}${String(i.description || '').slice(0, 100)}</span>
+    <${CalSelection} sel=${sel} setSel=${setSel} charge=${charge}/>
+    <div class="f">Créneau<div class="chips">${CRENEAUX.map(c => html`<button class=${'chip' + (cr === c ? ' on' : '')} onClick=${() => setCr(c)}>${c}</button>`)}</div></div>
+    <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">
+      <label class="f" for="pl-1">Technicien<select id="pl-1" class="in" value=${t1} onChange=${e => setT1(e.target.value)}><option value="">Choisir</option>${users.map(u => html`<option value=${u.id} selected=${t1 === u.id}>${u.prenom} ${u.nom}</option>`)}</select></label>
+      <label class="f" for="pl-2">2ᵉ technicien<select id="pl-2" class="in" value=${t2} onChange=${e => setT2(e.target.value)}><option value="">Aucun</option>${users.filter(u => u.id !== t1).map(u => html`<option value=${u.id} selected=${t2 === u.id}>${u.prenom} ${u.nom}</option>`)}</select></label></div>
+    <span class="sub">L'intervention s'ajoute à l'agenda Google de chaque technicien, chaque jour choisi.</span>
+    <button class="btn pri full" disabled=${envoi || !sel.length || !t1} onClick=${ok}>${envoi ? 'Enregistrement…' : 'Planifier'}</button>
+    ${joursDe(i).length > 0 && html`<button class="btn full" onClick=${retirer}>Retirer du planning</button>`}`;
+}
+
+/* ---------- Planning ---------- */
+function Planning() {
+  const admin = estAdmin();
+  const [vue, setVue] = useState('semaine'); const [qui, setQui] = useState('');
+  const [ref, setRef] = useState(aujourdhui());
+  const users = S.data.utilisateurs.filter(u => u.actif);
+  const aPlan = admin ? liste('interventions').filter(i => i.statut === 'aplanifier').sort((a, b) => (b.urgence === 'urgente') - (a.urgence === 'urgente') || String(a.creeLe).localeCompare(String(b.creeLe))) : [];
+  const lundi = ajouterJours(ref, -((ref.getDay() + 6) % 7));
+  const jours5 = Array.from({ length: 5 }, (_, n) => iso(ajouterJours(lundi, n)));
+  const we = [iso(ajouterJours(lundi, 5)), iso(ajouterJours(lundi, 6))];
+  const premier = new Date(ref.getFullYear(), ref.getMonth(), 1);
+  const debut = ajouterJours(premier, -((premier.getDay() + 6) % 7));
+  const cases = Array.from({ length: 42 }, (_, n) => ajouterJours(debut, n));
+  const auj = iso(aujourdhui());
+  const decaler = n => setRef(vue === 'semaine' ? ajouterJours(ref, 7 * n) : new Date(ref.getFullYear(), ref.getMonth() + n, 1));
+  const lignes = ['Journée', 'Matin', 'Après-midi', 'Soir'].filter(cr => cr === 'Matin' || cr === 'Après-midi' || jours5.some(j => rdvDuJour(j, qui).some(x => x.creneau === cr)));
+  const rdvWe = we.flatMap(j => rdvDuJour(j, qui).map(x => Object.assign({ j }, x)));
+  return html`<h1 class="ttl">Planning</h1>
+    ${admin && html`<button class="big" onClick=${() => ouvrir('intervention', {})}><span class="ic">${I.plus}</span><span style="display:flex;flex-direction:column;gap:3px"><b style="font-size:16.5px">Nouvelle demande</b><span style="font-size:12.5px;opacity:.9">Intervention ou visite pour devis</span></span></button>`}
+    ${aPlan.length > 0 && html`<div class="list"><div style="padding:12px 14px 4px;display:flex;justify-content:space-between"><h2 class="sec">À planifier</h2><span class="pill p-amber">${aPlan.length}</span></div>
+      ${aPlan.map(i => html`<div class="row" style="cursor:default"><button class="grow" style="background:none;border:none;text-align:left;cursor:pointer;padding:0;display:flex;flex-direction:column;gap:3px" onClick=${() => go('intervention', { id: i.id })}>
+        <span class="t">${nomClient(i.client)}</span><span class="sub">${String(i.description).slice(0, 80)}</span><span style="display:flex;gap:6px">${estVisite(i) && Pill(['Visite pour devis', 'p-violet'])}${i.urgence === 'urgente' && Pill(['Urgent', 'p-red'])}${i.origine && Pill(['Devis signé', 'p-green'])}</span></button>
+        <button class="btn sm dark" onClick=${() => ouvrir('planifier', { id: i.id })}>Planifier</button></div>`)}</div>`}
+    <div class="seg"><button class=${'chip' + (vue === 'semaine' ? ' on' : '')} onClick=${() => setVue('semaine')}>Semaine</button><button class=${'chip' + (vue === 'mois' ? ' on' : '')} onClick=${() => setVue('mois')}>Mois</button></div>
+    <div class="chips"><button class=${'chip' + (!qui ? ' on' : '')} onClick=${() => setQui('')}>Tout le monde</button>${users.map(u => html`<button class=${'chip' + (qui === u.id ? ' on' : '')} onClick=${() => setQui(u.id)}>${u.prenom}</button>`)}</div>
+    <div style="display:flex;align-items:center;justify-content:space-between"><button class="btn sm" aria-label="Précédent" onClick=${() => decaler(-1)}>${I.left}</button>
+      <b>${vue === 'semaine' ? 'Semaine du ' + pad(lundi.getDate()) + ' ' + MOIS[lundi.getMonth()] : Maj(MOIS[ref.getMonth()]) + ' ' + ref.getFullYear()}</b>
+      <button class="btn sm" aria-label="Suivant" style="transform:scaleX(-1)" onClick=${() => decaler(1)}>${I.left}</button></div>
+    ${vue === 'semaine' ? html`<div class="scroll-x"><div class="week" style="min-width:340px">
+        <span></span>${jours5.map(j => html`<button class=${'h' + (j === auj ? ' today' : '')} aria-label=${'Voir la journée du ' + jourCourt(j)} onClick=${() => ouvrir('jour', { date: j, qui })}>${jourCourt(j)}</button>`)}
+        ${lignes.map(cr => html`<span class="lab">${cr}</span>${jours5.map(j => html`<div class="cell">${rdvDuJour(j, qui).filter(x => x.creneau === cr).map(x => html`<button class=${'ev ' + x.cls} onClick=${x.go}>${x.nom}</button>`)}</div>`)}`)}
+      </div></div>
+      ${rdvWe.length > 0 && html`<div class="list"><div style="padding:10px 14px 2px"><h2 class="sec">Week-end</h2></div>${rdvWe.map(x => html`<button class="row" onClick=${x.go}><span class="grow"><span class="t">${x.nom}</span><span class="sub">${jourCourt(x.j)} · ${x.creneau} · ${x.sub}</span></span>${I.chev}</button>`)}</div>`}`
+    : html`<div class="month">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map(x => html`<span class="sub" style="text-align:center;font-weight:700;border:none;background:none;min-height:0">${x}</span>`)}
+        ${cases.map(d => { const j = iso(d), l = rdvDuJour(j, qui); return html`<button class=${(j === auj ? 'today ' : '') + (d.getMonth() !== ref.getMonth() ? 'out' : '')} aria-label=${'Voir la journée du ' + jourCourt(j)} onClick=${() => ouvrir('jour', { date: j, qui })}>${d.getDate()}${l.length ? html`<i>${l.length} RDV</i>` : ''}</button>`; })}</div>`}
+    <span class="sub">Touchez un jour pour l'afficher en grand. Bleu : intervention · violet : visite pour devis · rouge : urgence · orange : RDV garage.</span>`;
+}
+
+function FJour({ sh }) {
+  const l = rdvDuJour(sh.date, sh.qui); const d = fromIso(sh.date);
+  return html`<${Entete} titre=${JOURS_L[d.getDay()] + ' ' + d.getDate() + ' ' + MOIS[d.getMonth()]}/>
+    ${CRENEAUX.map(cr => { const x = l.filter(y => y.creneau === cr); return x.length ? html`<h2 class="sec">${cr}</h2><div class="list">${x.map(y => html`<button class="row" onClick=${() => { fermer(); y.go(); }}>
+      <span class="grow"><span class="t">${y.nom}</span><span class="sub">${y.sub}</span>${y.i && html`<span style="display:flex;gap:6px">${Pill(stItv(y.i))}${y.cls === 'urg' && Pill(['Urgent', 'p-red'])}</span>`}${y.cls === 'veh' && Pill(['RDV garage', 'p-amber'])}</span>${I.chev}</button>`)}</div>` : null; })}
+    ${!l.length && html`<div class="empty">Rien de prévu ce jour-là.</div>`}`;
+}
+
+/* ---------- Liste des interventions (administrateurs) ---------- */
+function Interventions() {
+  const [q, setQ] = useState(''); const [st, setSt] = useState('actives');
+  const filtres = [['actives', 'En cours'], ['aplanifier', 'À planifier'], ['terminee', 'Terminées'], ['afacturer', 'À facturer'], ['facturee', 'Facturées'], ['visites', 'Visites'], ['tout', 'Toutes']];
+  const res = liste('interventions').filter(i => {
+    const okSt = st === 'tout' || (st === 'visites' ? estVisite(i) : st === 'actives' ? !['facturee', 'devis_refuse', 'devis_signe'].includes(i.statut) : i.statut === st && !estVisite(i));
+    return okSt && (!q || (nomClient(i.client) + ' ' + i.numero + ' ' + i.description).toLowerCase().includes(q.toLowerCase()));
+  }).sort((a, b) => String(b.maj || b.creeLe).localeCompare(String(a.maj || a.creeLe)));
+  return html`<${Retour}/><h1 class="ttl">Interventions</h1>
+    <button class="btn pri" onClick=${() => ouvrir('intervention', {})}>+ Nouvelle demande</button>
+    <input class="in" type="search" aria-label="Rechercher" placeholder="Client, numéro, description…" value=${q} onInput=${e => setQ(e.target.value)}/>
+    <div class="chips">${filtres.map(([k, l]) => html`<button class=${'chip' + (st === k ? ' on' : '')} onClick=${() => setSt(k)}>${l}</button>`)}</div>
+    <div class="list">${res.length ? res.map(i => html`<${LigneItv} i=${i}/>`) : html`<div class="empty">Aucune intervention pour ce filtre.</div>`}</div>`;
+}
+const LigneItv = ({ i }) => html`<button class="row" onClick=${() => go('intervention', { id: i.id })}><span class="grow"><span class="t">${nomClient(i.client)}</span>
+  <span class="sub">${i.numero || 'en attente'} · ${String(i.description || '').slice(0, 70)}</span><span class="sub">${joursDe(i).length ? joursDe(i).map(jourCourt).join(', ') + ' · ' + i.creneau + ' · ' + equipe(i).join('+') : ''}</span>
+  <span style="display:flex;gap:6px;flex-wrap:wrap">${Pill(stItv(i))}${estVisite(i) && Pill(['Visite', 'p-violet'])}${i.urgence === 'urgente' && Pill(['Urgent', 'p-red'])}</span></span>${I.chev}</button>`;
+
+/** Section « Interventions » d'une affaire ou d'un client. */
+function SectionItv({ affaireId, clientId }) {
+  const l = liste('interventions').filter(i => affaireId ? i.affaire === affaireId : i.client === clientId).sort((a, b) => String(b.creeLe).localeCompare(String(a.creeLe)));
+  const p = affaireId ? { affaire: affaireId } : { client: clientId };
+  return html`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h2 class="sec">Interventions · ${l.length}</h2>
+      <span class="btns"><button class="btn sm" onClick=${() => ouvrir('intervention', Object.assign({ categorie: 'intervention' }, p))}>+ Intervention</button><button class="btn sm" onClick=${() => ouvrir('intervention', Object.assign({ categorie: 'visite' }, p))}>+ Visite devis</button></span></div>
+    <div class="list">${l.length ? l.map(i => html`<${LigneItv} i=${i}/>`) : html`<div class="empty">Aucune intervention.</div>`}</div>`;
+}
+
 /* ---------- fenêtres du bas ---------- */
 function Fenetre() {
   const sh = S.sheet; if (!sh) return null;
-  const corps = { plus: FPlus, utilisateur: FUtilisateur, document: FDocument, voir: FVoir, contact: FContact, confirmer: FConfirmer, affaire: FAffaire, vehicule: FVehicule, vdemande: FVDemande, vrdv: FVRdv, vfait: FVFait }[sh.kind];
+  const corps = { plus: FPlus, utilisateur: FUtilisateur, document: FDocument, voir: FVoir, contact: FContact, confirmer: FConfirmer, affaire: FAffaire, vehicule: FVehicule, vdemande: FVDemande, vrdv: FVRdv, vfait: FVFait, intervention: FIntervention, modifint: FModifInt, facture: FFacture, bon: FBon, planifier: FPlanifier, jour: FJour }[sh.kind];
   return html`<div class="sheet-bg" onClick=${e => { if (e.target === e.currentTarget) fermer(); }}><div class="sheet" role="dialog" aria-modal="true"><${corps} sh=${sh}/></div></div>`;
 }
 const Entete = ({ titre }) => html`<div class="hd"><h2 class="sec" style="font-size:17px">${titre}</h2><button class="x" aria-label="Fermer" onClick=${fermer}>×</button></div>`;
@@ -675,8 +1093,9 @@ function FPlus() {
     <div class="list">
       ${item('Mon profil', 'Infos, tailles, documents', () => allerA('profil'))}
       ${item('Véhicules', 'Entretiens, signalements', () => allerA('vehicules'))}
+      ${admin && item('Interventions', 'Toutes les interventions, facturation', () => allerA('interventions'))}
       ${admin && item('Fiches de l’équipe', 'Infos, tailles et documents', () => allerA('fiches'))}
-      ${admin && item('Alertes', 'Documents à renouveler', () => allerA('alertes'))}
+      ${admin && item('Alertes', 'À planifier, devis, facturation, documents', () => allerA('alertes'))}
       ${admin && item('Paramètres', 'Utilisateurs, mode test des mails', () => allerA('parametres'))}
     </div>
     ${vraiAdmin && html`<label class="switch"><input type="checkbox" checked=${S.voirSalarie} onChange=${() => maj(s => { s.voirSalarie = !s.voirSalarie; s.nav = [{ s: 'home' }]; s.tab = 'home'; s.sheet = null; })}/> Voir l'application comme un salarié</label>`}
@@ -686,7 +1105,7 @@ function FPlus() {
       ${item('Synchroniser maintenant', S.outbox.length ? S.outbox.length + ' saisie(s) en attente' : 'Recharger les données du serveur', () => { fermer(); S.outbox.length ? vider() : recharger(); })}
       ${item('Se déconnecter', S.outbox.length ? 'Attention : ' + S.outbox.length + ' saisie(s) pas encore envoyée(s) seraient perdues' : 'Revenir à l’écran de connexion', () => deconnecter())}
     </div>
-    <span class="sub" style="text-align:center">${DEMO ? 'Mode démo' : 'Serveur ' + ((S.data && S.data.versionServeur) || '?')} · application lot 2</span>`;
+    <span class="sub" style="text-align:center">${DEMO ? 'Mode démo' : 'Serveur ' + ((S.data && S.data.versionServeur) || '?')} · application lot 4</span>`;
 }
 
 function FUtilisateur({ sh }) {
@@ -817,11 +1236,11 @@ function Appli() {
     <div class="empty">${S.chargement ? 'Chargement de vos données…' : 'Impossible de charger les données. Vérifiez le réseau.'}</div>
     ${!S.chargement && html`<button class="btn pri" onClick=${demarrer}>Réessayer</button>`}<button class="btn" onClick=${() => deconnecter()}>Changer de compte</button></div></div>`;
   const cur = S.nav[S.nav.length - 1];
-  const vues = { home: Accueil, alertes: Alertes, profil: Profil, fiches: Fiches, utilisateurs: Utilisateurs, chantiers: Chantiers, clients: Clients, client: Client, parametres: Parametres, affaire: Affaire, vehicules: Vehicules };
+  const vues = { home: Accueil, alertes: Alertes, profil: Profil, fiches: Fiches, utilisateurs: Utilisateurs, chantiers: Chantiers, clients: Clients, client: Client, parametres: Parametres, affaire: Affaire, vehicules: Vehicules, intervention: Intervention, planning: Planning, interventions: Interventions };
   const Vue = vues[cur.s] || Accueil;
   const attente = S.outbox.length;
   const etat = !S.online ? ['Hors connexion' + (attente ? ' · ' + attente : ''), ' off'] : S.syncing ? ['Synchronisation…', ''] : attente ? [attente + ' en attente', ' off'] : ['À jour', ''];
-  const tabs = [['home', 'Accueil', I.home], ['chantiers', 'Chantiers', I.folder]];
+  const tabs = [['home', 'Accueil', I.home], ['planning', 'Planning', I.cal], ['chantiers', 'Chantiers', I.folder]];
   return html`<div class="app">
     <div class="top"><img class="logo-l" src="img/logo-sce.png" alt="SCE"/><img class="logo-d" src="img/logo-sce-dark.png" alt="SCE"/>
       <span class=${'sync' + etat[1]}><span class="dot"></span>${etat[0]}</span>

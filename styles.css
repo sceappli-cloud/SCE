@@ -181,3 +181,11 @@ pre.csv{background:var(--surface2);border-radius:10px;padding:10px;font-family:v
   .demo,.offbar{padding-inline:28px}
 }
 @media (min-width:1600px){ .main{zoom:1.25} }
+
+/* ---------- Lots 3 et 4 : planning ---------- */
+.month button.sel{background:var(--anth);color:var(--anth-ink);border-color:var(--anth)}
+.month button.sel i{color:inherit}
+.month button.sel.out{opacity:.75}
+.week .cell .ev{display:block;-webkit-line-clamp:unset;font-size:10.5px}
+label.row{gap:12px}
+label.row input[type=checkbox]{width:20px;height:20px;flex-shrink:0}
