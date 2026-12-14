@@ -1110,7 +1110,7 @@ function FPlus() {
 
 function FUtilisateur({ sh }) {
   const u = sh.id ? utilisateur(sh.id) : null;
-  const [f, setF] = useState(u ? { id: u.id, prenom: u.prenom, nom: u.nom, email: u.email || '', role: u.role, actif: u.actif, tel: u.tel || '', urgence: u.urgence || '' } : { id: '', prenom: '', nom: '', email: '', role: 'salarie', actif: true, tel: '', urgence: '' });
+  const [f, setF] = useState(u ? { id: u.id, prenom: u.prenom, nom: u.nom, email: u.email || '', role: u.role, actif: u.actif, tel: u.tel || '', urgence: u.urgence || '', agenda: u.agenda || '' } : { id: '', prenom: '', nom: '', email: '', role: 'salarie', actif: true, tel: '', urgence: '', agenda: '' });
   const [err, setErr] = useState(''); const [envoi, setEnvoi] = useState(false);
   const set = (k, v) => setF(Object.assign({}, f, { [k]: v }));
   const ok = async () => {
@@ -1127,6 +1127,8 @@ function FUtilisateur({ sh }) {
     <label class="f" for="u-e">Adresse Gmail de connexion<input id="u-e" class="in" type="email" inputmode="email" value=${f.email} onInput=${e => set('email', e.target.value)}/></label>
     <div class="f">Rôle<div class="seg"><button class=${'chip' + (f.role === 'salarie' ? ' on' : '')} onClick=${() => set('role', 'salarie')}>Salarié</button><button class=${'chip' + (f.role === 'admin' ? ' on' : '')} onClick=${() => set('role', 'admin')}>Administrateur</button></div></div>
     <label class="f" for="u-t">Téléphone<input id="u-t" class="in" inputmode="tel" value=${f.tel} onInput=${e => set('tel', e.target.value)}/></label>
+    <label class="f" for="u-ag">ID de l'agenda chantier (facultatif)<input id="u-ag" class="in" placeholder="…@group.calendar.google.com" value=${f.agenda} onInput=${e => set('agenda', e.target.value.trim())}/></label>
+    <span class="sub">Google Agenda › agenda « CHANTIER » de la personne › Paramètres et partage › Intégrer l'agenda › ID de l'agenda. Vide : son agenda principal. Cet agenda doit être partagé avec sce.appli@gmail.com (« Apporter des modifications aux événements »).</span>
     <label class="f" for="u-u">Personne à prévenir<input id="u-u" class="in" placeholder="Nom et téléphone" value=${f.urgence} onInput=${e => set('urgence', e.target.value)}/></label>
     ${u && html`<label class="switch"><input type="checkbox" checked=${f.actif} onChange=${() => set('actif', !f.actif)}/> Compte actif (peut se connecter)</label>`}
     ${err && html`<div class="note" role="alert" style="background:var(--brand-soft);color:var(--brand-text)">${err}</div>`}
