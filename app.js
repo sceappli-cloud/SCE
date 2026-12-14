@@ -1,6 +1,7 @@
 /*
- * SCE — application de terrain (lot 1).
- * Accueil à tuiles, mon profil, fiches de l'équipe et documents, alertes, clients et contacts, utilisateurs, paramètres.
+ * SCE — application de terrain (lots 1 et 2).
+ * Lot 1 : accueil à tuiles, mon profil, fiches de l'équipe et documents, alertes, clients et contacts, utilisateurs, paramètres.
+ * Lot 2 : affaires, notes et dictée, fichiers, liste à faire / à commander, suivi de chantier, véhicules.
  * Les saisies sont gardées sur l'appareil et envoyées au serveur dès que le réseau est là (file d'attente « outbox »).
  */
 (() => {
@@ -209,6 +210,9 @@ const I = {
   bell: html`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/></svg>`,
   cal: html`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>`,
   hard: html`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18h18M5 18v-2a7 7 0 0 1 14 0v2M10 9V5h4v4"/></svg>`,
+  mic: html`<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>`,
+  plus: html`<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>`,
+  ok: html`<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>`,
   chev: html`<svg class="chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>`,
   left: html`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>`,
 };
@@ -243,6 +247,8 @@ function Connexion() {
 function alertes() {
   const out = [];
   (S.data.documents || []).filter(docAlerte).forEach(d => out.push({ grp: 'Documents à renouveler', t: nomU(d.utilisateur) + ' · ' + d.type, sub: d.detail, pill: docEtat(d), go: () => go('profil', { id: d.utilisateur }) }));
+  (S.data.demandesVehicule || []).filter(x => x.statut !== 'fait').forEach(x => { const v = (S.data.vehicules || []).find(y => y.id === x.vehicule) || {}; out.push({ grp: 'Véhicules', t: (v.immat || '') + ' · ' + x.type, sub: [x.km && x.km + ' km', x.description].filter(Boolean).join(' · '), pill: x.statut === 'rdv' ? ['RDV le ' + quand(x.rdvDate), 'p-blue'] : ['À traiter', x.type === 'Problème signalé' ? 'p-red' : 'p-gray'], go: () => go('vehicules') }); });
+  (S.data.taches || []).filter(t => t.type === 'commande' && !oui(t.fait)).forEach(t => { const a = affaire(t.affaire) || {}; out.push({ grp: 'À commander · ' + (t.fournisseur || 'sans fournisseur'), t: t.texte + (t.quantite ? ' × ' + t.quantite : ''), sub: (t.reference ? 'Réf. ' + t.reference + ' · ' : '') + (a.titre || '') + ' · ' + ((client(a.client) || {}).nom || ''), pill: ['À commander', 'p-amber'], go: () => go('affaire', { id: t.affaire }) }); });
   return out;
 }
 
@@ -258,7 +264,7 @@ function Accueil() {
     <div class="home-grid">
       <button class="htile" onClick=${() => go('profil', {})}>${mesAlertes > 0 && html`<span class="badge">${mesAlertes}</span>`}<span class="ic">${I.user}</span><b>Mon profil</b><small>${mesAlertes ? mesAlertes + ' document(s) à renouveler' : 'Infos, tailles, documents'}</small></button>
       <div class="htile off" aria-disabled="true"><span class="ic">${I.cal}</span><b>Calendrier</b><small>Arrive avec le lot 4</small><span class="pill p-gray">Bientôt</span></div>
-      <button class=${'htile' + (admin ? '' : ' wide')} onClick=${() => onglet('chantiers')}><span class="ic">${I.hard}</span><b>Chantiers</b><small>Clients et contacts pour l’instant</small></button>
+      <button class=${'htile' + (admin ? '' : ' wide')} onClick=${() => onglet('chantiers')}><span class="ic">${I.hard}</span><b>Chantiers</b><small>Affaires, suivi de chantier, clients</small></button>
       ${admin && html`<button class="htile al" onClick=${() => go('alertes')}>${al > 0 && html`<span class="badge">${al}</span>`}<span class="ic">${I.bell}</span><b>Alertes</b><small>${al ? al + ' à traiter' : 'Rien à traiter'}</small></button>`}
     </div>
     <h2 class="sec">Bientôt</h2>
@@ -267,7 +273,7 @@ function Accueil() {
 
 function Alertes() {
   const items = alertes(), groupes = [...new Set(items.map(x => x.grp))];
-  return html`<${Retour}/><h1 class="ttl">Alertes</h1><span class="sub">Tout ce qui attend une action d'un administrateur. D'autres alertes (véhicules, devis, facturation…) arriveront avec les prochains lots.</span>
+  return html`<${Retour}/><h1 class="ttl">Alertes</h1><span class="sub">Tout ce qui attend une action d'un administrateur. Les devis et la facturation s'ajouteront avec les prochains lots.</span>
     ${groupes.length === 0 && html`<div class="empty">Rien à traiter.</div>`}
     ${groupes.map(g => { const l = items.filter(x => x.grp === g); return html`<section class="list"><div style="padding:12px 14px 4px;display:flex;justify-content:space-between"><h2 class="sec">${g}</h2><span class="pill p-red">${l.length}</span></div>
       ${l.map(x => html`<button class="row" onClick=${x.go}><span class="grow"><span class="t">${x.t}</span>${x.sub && html`<span class="sub">${x.sub}</span>`}${Pill(x.pill)}</span>${I.chev}</button>`)}</section>`; })}`;
@@ -317,12 +323,6 @@ function Utilisateurs() {
       <span class="grow"><span class="t">${u.prenom} ${u.nom}</span><span class="sub">${u.email}</span><span style="display:flex;gap:6px">${Pill(u.role === 'admin' ? ['Administrateur', 'p-dark'] : ['Salarié', 'p-gray'])}${!u.actif && Pill(['Désactivé', 'p-red'])}</span></span>${I.chev}</button>`)}</div>`;
 }
 
-function Chantiers() {
-  return html`<h1 class="ttl">Chantiers</h1>
-    <div class="list"><${Ligne} t="Clients" sub=${(S.data.clients || []).length + ' clients · coordonnées et contacts'} onClick=${() => go('clients')}/></div>
-    <div class="note">Arrivent avec les prochains lots : demandes d'intervention et visites pour devis, affaires, suivi de chantier, matériel, véhicules.</div>`;
-}
-
 function Clients() {
   const [q, setQ] = useState(''); const [t, setT] = useState('Tous');
   const tous = S.data.clients || [];
@@ -340,6 +340,7 @@ function Client({ id }) {
   const c = client(id);
   if (!c) return html`<${Retour}/><div class="empty">Client introuvable.</div>`;
   const contacts = (S.data.contacts || []).filter(x => x.client === id);
+  const affs = (S.data.affaires || []).filter(a => a.client === id);
   const champ = (k, v) => { if ((c[k] || '') === v) return; enfiler('client.enregistrer', { id, [k]: v }, data => { data.clients.find(x => x.id === id)[k] = v; }); toast('Enregistré'); };
   const bascule = k => { const v = !oui(c[k]); enfiler('client.enregistrer', { id, [k]: v }, data => { data.clients.find(x => x.id === id)[k] = v ? 'oui' : 'non'; }); };
   const champs = [['adresse', 'Adresse'], ['cp', 'Code postal'], ['ville', 'Ville'], ['tel', 'Téléphone'], ['email', 'E-mail principal'], ['distanceKm', 'Distance du dépôt (km)']];
@@ -351,6 +352,8 @@ function Client({ id }) {
       ${c.factAdresse && html`<span class="sub">Facturation : ${c.factAdresse}</span>`}
       <label class="switch"><input type="checkbox" checked=${oui(c.osObligatoire)} onChange=${() => bascule('osObligatoire')}/> N° d'ordre de service obligatoire</label>
       <label class="switch"><input type="checkbox" checked=${oui(c.kmFactures)} onChange=${() => bascule('kmFactures')}/> Kilomètres facturés</label></div>
+    <div style="display:flex;justify-content:space-between;align-items:center"><h2 class="sec">Affaires · ${affs.length}</h2><button class="btn sm" onClick=${() => ouvrir('affaire', { client: id })}>+ Affaire</button></div>
+    <div class="list">${affs.length ? affs.map(a => html`<button class="row" onClick=${() => go('affaire', { id: a.id })}><span class="grow"><span class="t">${a.titre}</span><span class="sub">${a.numero || 'numéro en attente'}</span>${Pill(ST_AFF[a.statut] || ST_AFF.chiffrage)}</span>${I.chev}</button>`) : html`<div class="empty">Aucune affaire pour ce client.</div>`}</div>
     <div style="display:flex;justify-content:space-between;align-items:center"><h2 class="sec">Contacts · ${contacts.length}</h2><button class="btn sm" onClick=${() => ouvrir('contact', { client: id })}>+ Contact</button></div>
     <div class="list">${contacts.length ? contacts.map(x => html`<button class="row" onClick=${() => ouvrir('contact', { client: id, id: x.id })}><span class="grow"><span class="t">${x.nom || x.email}</span>
       <span class="sub">${[x.fonction, x.site].filter(Boolean).join(' · ') || '—'}</span><span class="sub">${[x.tel, x.email].filter(Boolean).join(' · ')}</span>${oui(x.recoitBons) && Pill(['Reçoit les bons', 'p-green'])}</span>${I.chev}</button>`)
@@ -368,10 +371,293 @@ function Parametres() {
     <div class="note">Tarifs, forfaits et listes modifiables arriveront avec le lot 5.</div>`;
 }
 
+/* ====================================================================== */
+/* ---------- Lot 2 : affaires, notes, suivi, fichiers, tâches, véhicules ---------- */
+const ST_AFF = { chiffrage: ['Chiffrage', 'p-amber'], attente: ['Attente réponse', 'p-violet'], encours: ['En cours', 'p-blue'], terminee: ['Terminée', 'p-green'], refuse: ['Devis refusé', 'p-gray'] };
+const ST_VEH = { demande: ['Demandé', 'p-gray'], rdv: ['RDV pris', 'p-blue'], fait: ['Fait', 'p-green'] };
+const FOURNISSEURS = ['Rexel', 'Sonepar', 'Reboul', 'Ebat', 'Autre'];
+const CRENEAUX_RDV = ['Matin', 'Après-midi', 'Journée'];
+const liste = k => (S.data && S.data[k]) || [];
+const affaire = id => liste('affaires').find(a => a.id === id);
+const maintenantLocal = () => { const d = new Date(); return iso(d) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+const quand = s => { if (!s) return ''; const [j, h] = String(s).split('T'); const d = fromIso(j); return pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + (h ? ' à ' + h.slice(0, 5) : ''); };
+const heuresFr = n => String(Math.round(Number(n) * 100) / 100).replace('.', ',') + ' h';
+
+/* Dictée : la reconnaissance vocale du navigateur (Chrome, Safari). Sinon, le micro du clavier. */
+const Reco = window.SpeechRecognition || window.webkitSpeechRecognition;
+function Dicter({ set }) {
+  const [on, setOn] = useState(false); const r = useRef(null);
+  useEffect(() => () => r.current && r.current.abort(), []);
+  if (!Reco) return html`<span class="sub" style="font-size:12px">Pour dicter, touchez le micro du clavier.</span>`;
+  const bascule = () => {
+    if (on) { r.current && r.current.stop(); return; }
+    const rec = new Reco(); rec.lang = 'fr-FR'; rec.continuous = true; rec.interimResults = false;
+    rec.onresult = e => { let t = ''; for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) t += e.results[i][0].transcript; t = t.trim(); if (t) set(p => (p ? p.replace(/\s*$/, ' ') : '') + t.charAt(0).toUpperCase() + t.slice(1)); };
+    rec.onerror = e => { setOn(false); if (e.error === 'not-allowed' || e.error === 'service-not-allowed') toast('Micro refusé : autorisez-le dans les réglages, ou utilisez le micro du clavier.'); else if (e.error === 'network') toast('La dictée demande du réseau. Utilisez le micro du clavier.'); };
+    rec.onend = () => setOn(false);
+    r.current = rec; try { rec.start(); setOn(true); } catch (e) { setOn(false); }
+  };
+  return html`<button type="button" class=${'btn sm dict' + (on ? ' on' : '')} onClick=${bascule}>${I.mic}${on ? 'J’écoute… toucher pour arrêter' : 'Dicter'}</button>`;
+}
+
+/* ---------- Chantiers et affaires ---------- */
+function Chantiers() {
+  const [q, setQ] = useState(''); const [st, setSt] = useState('actives');
+  const filtres = [['actives', 'En cours et à venir'], ['tout', 'Toutes'], ...Object.entries(ST_AFF).map(([k, v]) => [k, v[0]])];
+  const res = liste('affaires').filter(a => (st === 'tout' || (st === 'actives' ? ['chiffrage', 'attente', 'encours'].includes(a.statut) : a.statut === st))
+    && (!q || ((client(a.client) || {}).nom + ' ' + a.titre + ' ' + a.numero).toLowerCase().includes(q.toLowerCase())))
+    .sort((x, y) => String(y.maj || y.creeLe).localeCompare(String(x.maj || x.creeLe)));
+  return html`<h1 class="ttl">Chantiers</h1>
+    <button class="big" onClick=${() => ouvrir('affaire', {})}><span class="ic">${I.plus}</span><span style="display:flex;flex-direction:column;gap:3px"><b style="font-size:16.5px">Nouvelle affaire</b><span style="font-size:12.5px;opacity:.9">Chantier, projet, dépannage suivi</span></span></button>
+    <div class="list"><${Ligne} t="Clients" sub=${liste('clients').length + ' clients · coordonnées, contacts, historique'} onClick=${() => go('clients')}/>
+      <${Ligne} t="Véhicules" sub="Entretiens, signalements" onClick=${() => go('vehicules')}/></div>
+    <input class="in" type="search" aria-label="Rechercher une affaire" placeholder="Rechercher une affaire ou un client…" value=${q} onInput=${e => setQ(e.target.value)}/>
+    <div class="chips">${filtres.map(([k, l]) => html`<button class=${'chip' + (st === k ? ' on' : '')} onClick=${() => setSt(k)}>${l}</button>`)}</div>
+    <div class="list">${res.length ? res.map(a => { const reste = liste('taches').filter(t => t.affaire === a.id && !oui(t.fait)).length;
+      return html`<button class="row" onClick=${() => go('affaire', { id: a.id })}><span class="grow"><span class="t">${a.titre}</span><span class="sub">${(client(a.client) || {}).nom || a.client} · ${a.numero || 'numéro en attente'}${reste ? ' · ' + reste + ' à faire' : ''}</span>${Pill(ST_AFF[a.statut] || ST_AFF.chiffrage)}</span>${I.chev}</button>`; })
+      : html`<div class="empty">Aucune affaire${q || st !== 'tout' ? ' pour ce filtre' : ''}. Créez la première avec le bouton rouge.</div>`}</div>
+    <div class="note">Les demandes d'intervention et les visites pour devis arrivent avec le lot 3.</div>`;
+}
+
+function FAffaire({ sh }) {
+  const [q, setQ] = useState(''); const [cid, setCid] = useState(sh.client || ''); const [titre, setTitre] = useState(''); const [st, setSt] = useState('chiffrage');
+  const c = cid ? client(cid) : null;
+  const res = q.length < 2 ? [] : liste('clients').filter(x => (x.nom + ' ' + x.ville + ' ' + x.id).toLowerCase().includes(q.toLowerCase())).slice(0, 6);
+  const ok = () => {
+    const id = uid();
+    enfiler('affaire.creer', { id, client: cid, titre: titre.trim(), statut: st }, d => { d.affaires = d.affaires || []; d.affaires.unshift({ id, numero: '', client: cid, titre: titre.trim(), statut: st, creePar: moi().id, creeLe: maintenantLocal(), maj: maintenantLocal() }); });
+    maj(s => { s.sheet = null; s.nav.push({ s: 'affaire', id }); }); toast('Affaire créée');
+  };
+  return html`<${Entete} titre="Nouvelle affaire"/>
+    ${!c ? html`<label class="f" for="na-q">Client<input id="na-q" class="in" autocomplete="off" placeholder="Nom, ville ou code…" value=${q} onInput=${e => setQ(e.target.value)}/></label>
+        ${res.length > 0 && html`<div class="list">${res.map(x => html`<button class="row" onClick=${() => setCid(x.id)}><span class="grow"><span class="t">${x.nom}</span><span class="sub">${[x.type, x.ville].filter(Boolean).join(' · ')}</span></span></button>`)}</div>`}
+        ${q.length >= 2 && !res.length && html`<div class="note">Aucun client trouvé. Vérifiez l'orthographe : la création de clients arrive avec le lot 3.</div>`}`
+      : html`<div class="card" style="padding:12px 14px;display:flex;gap:10px;align-items:center"><span style="flex:1;min-width:0"><b>${c.nom}</b><br/><span class="sub">${[c.adresse, c.cp, c.ville].filter(Boolean).join(' ')}</span></span>${!sh.client && html`<button class="btn sm" onClick=${() => { setCid(''); setQ(''); }}>Changer</button>`}</div>`}
+    <label class="f" for="na-t">Intitulé<input id="na-t" class="in" placeholder="Ex. : Armoire de commande ligne 2" value=${titre} onInput=${e => setTitre(e.target.value)}/></label>
+    <div class="f">Statut<div class="chips">${Object.entries(ST_AFF).filter(([k]) => k !== 'refuse').map(([k, v]) => html`<button class=${'chip' + (st === k ? ' on' : '')} onClick=${() => setSt(k)}>${v[0]}</button>`)}</div></div>
+    <button class="btn pri full" disabled=${!c || !titre.trim()} onClick=${ok}>Créer l'affaire</button>`;
+}
+
+function Affaire({ id }) {
+  const a = affaire(id); const [onglet_, setOnglet] = useState('notes');
+  if (!a) return html`<${Retour}/><div class="empty">Affaire introuvable.</div>`;
+  const c = client(a.client) || { nom: a.client };
+  const reste = liste('taches').filter(t => t.affaire === id && !oui(t.fait)).length;
+  const nbFichiers = liste('fichiers').filter(f => f.cible === id && f.categorie === 'affaire').length;
+  const setStatut = st => enfiler('affaire.modifier', { id, statut: st }, d => { const x = d.affaires.find(y => y.id === id); x.statut = st; x.maj = maintenantLocal(); });
+  const tabs = [['notes', 'Notes'], ['suivi', 'Suivi'], ['fichiers', 'Fichiers' + (nbFichiers ? ' · ' + nbFichiers : '')], ['taches', 'À faire' + (reste ? ' · ' + reste : '')]];
+  return html`<${Retour}/>
+    <div style="display:flex;flex-direction:column;gap:6px"><span class="sub">${a.numero || 'Numéro attribué à la synchronisation'} · <button class="back" style="display:inline;padding:0;min-height:0;color:var(--brand-text)" onClick=${() => go('client', { id: a.client })}>${c.nom}</button></span><h1 class="ttl">${a.titre}</h1></div>
+    <div class="chips" role="group" aria-label="Statut de l'affaire">${Object.entries(ST_AFF).map(([k, v]) => html`<button class=${'chip' + (a.statut === k ? ' on' : '')} aria-pressed=${a.statut === k} onClick=${() => setStatut(k)}>${v[0]}</button>`)}</div>
+    ${a.dossierUrl && html`<a class="btn sm" style="align-self:flex-start;text-decoration:none" href=${a.dossierUrl} target="_blank" rel="noopener">Ouvrir le dossier Drive</a>`}
+    <div class="tabs">${tabs.map(([k, l]) => html`<button class=${onglet_ === k ? 'on' : ''} onClick=${() => setOnglet(k)}>${l}</button>`)}</div>
+    ${onglet_ === 'notes' && html`<${Notes} cible=${id}/>`}
+    ${onglet_ === 'suivi' && html`<${Suivi} a=${a}/>`}
+    ${onglet_ === 'fichiers' && html`<${Fichiers} cible=${id} categorie="affaire"/>`}
+    ${onglet_ === 'taches' && html`<${Taches} a=${a}/>`}`;
+}
+
+function Notes({ cible }) {
+  const [t, setT] = useState(''); const [dicte, setDicte] = useState(false);
+  const notes = liste('notes').filter(n => n.cible === cible).sort((x, y) => String(y.date).localeCompare(String(x.date)));
+  const setTexte = f => { setDicte(true); setT(f); };
+  const ok = () => { const id = uid(), texte = t.trim(); enfiler('note.ajouter', { id, cible, texte, dictee: dicte }, d => { d.notes = d.notes || []; d.notes.push({ id, cible, auteur: moi().id, date: maintenantLocal(), texte, dictee: dicte ? 'oui' : 'non' }); }); setT(''); setDicte(false); toast('Note enregistrée'); };
+  const suppr = n => ouvrir('confirmer', { texte: 'Supprimer cette note ?', ok: () => enfiler('note.supprimer', { id: n.id }, d => { d.notes = d.notes.filter(x => x.id !== n.id); }) });
+  return html`<div class="form"><textarea class="in" aria-label="Nouvelle note" placeholder="Écrivez, ou touchez « Dicter » et parlez." value=${t} onInput=${e => setT(e.target.value)}></textarea>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><${Dicter} set=${setTexte}/><button class="btn dark sm" style="margin-left:auto" disabled=${!t.trim()} onClick=${ok}>Enregistrer la note</button></div></div>
+    ${notes.map(n => html`<div class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px">
+      <span class="sub" style="display:flex;gap:8px;align-items:center"><b style="color:var(--ink)">${n.auteur}</b> · ${oui(n.dictee) ? 'dictée · ' : ''}${quand(n.date)}
+        ${(n.auteur === moi().id || estAdmin()) && html`<button class="btn sm" style="margin-left:auto;min-height:30px" aria-label="Supprimer la note" onClick=${() => suppr(n)}>Supprimer</button>`}</span>
+      <span style="line-height:1.5;white-space:pre-wrap">${n.texte}</span></div>`)}
+    ${!notes.length && html`<div class="empty">Aucune note pour l'instant.</div>`}`;
+}
+
+function Taches({ a }) {
+  const [type, setType] = useState('tache'); const [f, setF] = useState({ texte: '', fournisseur: 'Rexel', reference: '', quantite: '1' });
+  const taches = liste('taches').filter(t => t.affaire === a.id).sort((x, y) => (oui(x.fait) - oui(y.fait)) || String(x.creeLe).localeCompare(String(y.creeLe)));
+  const ajouter = () => {
+    const id = uid(); const t = { id, affaire: a.id, type, texte: f.texte.trim(), fournisseur: type === 'commande' ? f.fournisseur : '', reference: type === 'commande' ? f.reference.trim() : '', quantite: type === 'commande' ? f.quantite.trim() : '' };
+    enfiler('tache.ajouter', t, d => { d.taches = d.taches || []; d.taches.push(Object.assign({ fait: 'non', creePar: moi().id, creeLe: maintenantLocal() }, t)); });
+    setF(Object.assign({}, f, { texte: '', reference: '', quantite: '1' })); toast(type === 'commande' ? 'Ajouté à commander' : 'Tâche ajoutée');
+  };
+  const cocher = t => { const fait = !oui(t.fait); enfiler('tache.cocher', { id: t.id, fait }, d => { const x = d.taches.find(y => y.id === t.id); Object.assign(x, fait ? { fait: 'oui', faitPar: moi().id, faitLe: maintenantLocal() } : { fait: 'non', faitPar: '', faitLe: '' }); }); };
+  const suppr = t => ouvrir('confirmer', { texte: 'Supprimer « ' + t.texte + ' » ?', ok: () => enfiler('tache.supprimer', { id: t.id }, d => { d.taches = d.taches.filter(x => x.id !== t.id); }) });
+  return html`<div class="card form" style="padding:12px">
+      <div class="seg"><button class=${'chip' + (type === 'tache' ? ' on' : '')} onClick=${() => setType('tache')}>À faire</button><button class=${'chip' + (type === 'commande' ? ' on' : '')} onClick=${() => setType('commande')}>À commander</button></div>
+      <input class="in" aria-label=${type === 'commande' ? 'Description du matériel' : 'Tâche'} placeholder=${type === 'commande' ? 'Description du matériel' : 'Ex. : Tirer la ligne du convoyeur'} value=${f.texte} onInput=${e => setF(Object.assign({}, f, { texte: e.target.value }))}/>
+      ${type === 'commande' && html`<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px">
+        <select class="in" aria-label="Fournisseur" value=${f.fournisseur} onChange=${e => setF(Object.assign({}, f, { fournisseur: e.target.value }))}>${FOURNISSEURS.map(x => html`<option value=${x} selected=${f.fournisseur === x}>${x}</option>`)}</select>
+        <input class="in" aria-label="Référence" placeholder="Réf." value=${f.reference} onInput=${e => setF(Object.assign({}, f, { reference: e.target.value }))}/>
+        <input class="in" aria-label="Quantité" placeholder="Qté" value=${f.quantite} onInput=${e => setF(Object.assign({}, f, { quantite: e.target.value }))}/></div>`}
+      <button class="btn dark" disabled=${!f.texte.trim()} onClick=${ajouter}>Ajouter la ligne</button></div>
+    <div class="list">${taches.length ? taches.map(t => html`<div class="row" style="cursor:default;align-items:flex-start">
+      <button class="check" aria-label=${(oui(t.fait) ? 'Décocher : ' : 'Cocher : ') + t.texte} onClick=${() => cocher(t)}><span class=${'box' + (oui(t.fait) ? ' on' : '')}>${oui(t.fait) && I.ok}</span></button>
+      <span class="grow"><span class=${'pill ' + (t.type === 'commande' ? 'p-amber' : 'p-blue')}>${t.type === 'commande' ? 'À commander' : 'À faire'}</span>
+        <span class=${'t ' + (oui(t.fait) ? 'done-t' : '')}>${t.texte}</span>
+        ${t.type === 'commande' && html`<div class="mini"><span>Fournisseur<b>${t.fournisseur || '—'}</b></span><span>Réf.<b>${t.reference || '—'}</b></span><span>Qté<b>${t.quantite || '—'}</b></span></div>`}
+        ${oui(t.fait) && html`<span style="font-size:12.5px;color:var(--st-green);font-weight:600">Fait par ${t.faitPar} le ${quand(t.faitLe)}</span>`}</span>
+      ${(t.creePar === moi().id || estAdmin()) && html`<button class="x" style="width:36px;height:36px;font-size:15px" aria-label=${'Supprimer ' + t.texte} onClick=${() => suppr(t)}>×</button>`}</div>`)
+      : html`<div class="empty">Rien à faire ni à commander.</div>`}</div>`;
+}
+
+function Suivi({ a }) {
+  const jours = Array.from({ length: 7 }, (_, n) => { const d = aujourdhui(); d.setDate(d.getDate() - n); return iso(d); });
+  const [date, setDate] = useState(jours[0]); const [h, setH] = useState(''); const [trav, setTrav] = useState(''); const [reste, setReste] = useState(''); const [photos, setPhotos] = useState([]); const [envoi, setEnvoi] = useState(false);
+  const entrees = liste('suivi').filter(x => x.affaire === a.id).sort((x, y) => String(y.date + y.creeLe).localeCompare(String(x.date + x.creeLe)));
+  const total = entrees.reduce((s, x) => s + (Number(x.heures) || 0), 0);
+  const heures = Number(String(h).replace(',', '.')) || 0;
+  const ok = async () => {
+    const id = uid(), lignes = reste.split('\n').map(x => x.trim()).filter(Boolean);
+    const data = { id, affaire: a.id, date, heures, travaux: trav.trim(), reste: lignes };
+    const local = d => { d.suivi = d.suivi || []; d.suivi.push({ id, affaire: a.id, date, auteur: moi().id, heures: String(heures), travaux: data.travaux, reste: lignes.join('\n'), creeLe: maintenantLocal() }); d.taches = d.taches || []; lignes.forEach((t, i) => d.taches.push({ id: id + '-r' + i, affaire: a.id, type: 'tache', texte: t, fait: 'non', creePar: moi().id, creeLe: maintenantLocal() })); };
+    if (!photos.length) { enfiler('suivi.ajouter', data, local); toast('Suivi enregistré'); }
+    else {
+      setEnvoi(true);
+      const r = await direct('suivi.ajouter', data);
+      if (r && r.ok) { for (const p of photos) { const lu = await lireFichier(p); await direct('fichier.ajouter', { id: uid(), cible: id, categorie: 'suivi', nom: lu.nom, mime: lu.mime, base64: lu.base64 }); } toast('Suivi et photos enregistrés'); }
+      setEnvoi(false); if (!r || !r.ok) return;
+    }
+    setH(''); setTrav(''); setReste(''); setPhotos([]);
+  };
+  return html`<div class="card" style="padding:12px 14px;display:flex;justify-content:space-between;align-items:baseline"><span class="sub">Heures passées sur l'affaire</span><b style="font-size:20px;font-variant-numeric:tabular-nums">${heuresFr(total)}</b></div>
+    <div class="card form" style="padding:12px">
+      <div class="f">Jour<div class="chips">${jours.map(d => html`<button class=${'chip' + (date === d ? ' on' : '')} onClick=${() => setDate(d)}>${JOURS_L[fromIso(d).getDay()].slice(0, 3).toLowerCase()}. ${quand(d)}</button>`)}</div></div>
+      <label class="f" for="su-h">Heures passées<input id="su-h" class="in" inputmode="decimal" placeholder="Ex. : 7,5" value=${h} onInput=${e => setH(e.target.value)}/></label>
+      <label class="f" for="su-t">Travaux réalisés<textarea id="su-t" class="in" placeholder="Écrivez ou dictez ce qui a été fait." value=${trav} onInput=${e => setTrav(e.target.value)}></textarea></label>
+      <${Dicter} set=${setTrav}/>
+      <label class="f" for="su-r">Reste à faire (une ligne par tâche)<textarea id="su-r" class="in" placeholder=${'Ex. :\nRaccorder le convoyeur\nEssais avec le client'} value=${reste} onInput=${e => setReste(e.target.value)}></textarea></label>
+      <div class="f">Photos (facultatif)<div class="btns"><label class="btn sm" style="flex:1">Prendre une photo<input type="file" accept="image/*" capture="environment" hidden onChange=${e => { setPhotos(p => [...p, ...e.target.files]); e.target.value = ''; }}/></label>
+        <label class="btn sm" style="flex:1">Choisir des photos<input type="file" accept="image/*" multiple hidden onChange=${e => { setPhotos(p => [...p, ...e.target.files]); e.target.value = ''; }}/></label></div>
+        ${photos.length > 0 && html`<span class="sub">${photos.length} photo(s) : ${photos.map(p => p.name).join(', ')}</span>`}</div>
+      <span class="sub">Ces heures servent au suivi de l'affaire. Le pointage se fera à part (lot 5).${photos.length ? ' Les photos demandent du réseau.' : ''}</span>
+      <button class="btn pri" disabled=${envoi || !heures || !trav.trim()} onClick=${ok}>${envoi ? 'Envoi…' : 'Enregistrer le suivi du jour'}</button></div>
+    ${entrees.map(e => { const ph = liste('fichiers').filter(f => f.categorie === 'suivi' && f.cible === e.id);
+      return html`<div class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px">
+        <div style="display:flex;justify-content:space-between;gap:8px"><span class="sub"><b style="color:var(--ink)">${e.auteur}</b> · ${quand(e.date)}</span><b>${heuresFr(e.heures)}</b></div>
+        <span style="line-height:1.5;white-space:pre-wrap">${e.travaux}</span>
+        ${e.reste && html`<div class="note"><b style="color:var(--ink)">Reste à faire :</b> ${String(e.reste).split('\n').join(' · ')}</div>`}
+        ${ph.length > 0 && html`<div class="btns">${ph.map(f => html`<button class="btn sm" onClick=${() => ouvrir('voir', { id: f.id, action: 'fichier.lire', titre: f.nom })}>Photo · ${f.nom}</button>`)}</div>`}</div>`; })}
+    ${!entrees.length && html`<div class="empty">Aucune entrée de suivi pour l'instant.</div>`}`;
+}
+
+function Fichiers({ cible, categorie }) {
+  const [envoi, setEnvoi] = useState('');
+  const fichiers = liste('fichiers').filter(f => f.cible === cible && f.categorie === categorie).sort((x, y) => String(y.date).localeCompare(String(x.date)));
+  const ajouter = async e => {
+    const fs = [...e.target.files]; e.target.value = ''; if (!fs.length) return;
+    for (let i = 0; i < fs.length; i++) {
+      setEnvoi('Envoi ' + (i + 1) + '/' + fs.length + '…');
+      try { const lu = await lireFichier(fs[i]); const r = await direct('fichier.ajouter', { id: uid(), cible, categorie, nom: lu.nom, mime: lu.mime, base64: lu.base64 }); if (!r || !r.ok) break; }
+      catch (err) { toast(err.message); break; }
+    }
+    setEnvoi(''); toast('Fichier(s) ajouté(s)');
+  };
+  const suppr = f => ouvrir('confirmer', { texte: 'Supprimer « ' + f.nom + ' » ? Il est mis à la corbeille du Drive.', ok: () => direct('fichier.supprimer', { id: f.id }) });
+  return html`<div class="btns"><label class="btn pri" style="flex:1">Prendre une photo<input type="file" accept="image/*" capture="environment" hidden disabled=${!!envoi} onChange=${ajouter}/></label>
+      <label class="btn" style="flex:1">Joindre un fichier<input type="file" multiple hidden disabled=${!!envoi} onChange=${ajouter}/></label></div>
+    ${envoi && html`<div class="note">${envoi}</div>`}
+    <span class="sub">Photos, plans PDF, schémas SEE Electrical, programmes automates… (20 Mo au plus par fichier ; au-delà, déposez-le dans le dossier Drive de l'affaire). Il faut du réseau.</span>
+    <div class="list">${fichiers.length ? fichiers.map(f => html`<div class="row" style="cursor:default"><span class="ftype">${ext(f.nom)}</span>
+      <span class="grow"><span class="t">${f.nom}</span><span class="sub">${f.auteur} · ${quand(f.date)} · ${(Number(f.taille) / 1048576).toFixed(1).replace('.', ',')} Mo</span></span>
+      <span class="btns" style="flex-shrink:0"><button class="btn sm" onClick=${() => ouvrir('voir', { id: f.id, action: 'fichier.lire', titre: f.nom })}>Voir</button>
+      ${(f.auteur === moi().id || estAdmin()) && html`<button class="x" style="width:36px;height:36px;font-size:15px" aria-label=${'Supprimer ' + f.nom} onClick=${() => suppr(f)}>×</button>`}</span></div>`)
+      : html`<div class="empty">Aucun fichier pour l'instant.</div>`}</div>`;
+}
+
+/* ---------- Véhicules ---------- */
+function Vehicules() {
+  const admin = estAdmin();
+  const vs = liste('vehicules').filter(v => oui(v.actif));
+  return html`<${Retour}/><h1 class="ttl">Véhicules</h1>
+    ${admin && html`<button class="btn" onClick=${() => ouvrir('vehicule', {})}>+ Ajouter un véhicule</button>`}
+    ${!vs.length && html`<div class="empty">Aucun véhicule. ${admin ? 'Ajoutez-les avec le bouton ci-dessus.' : 'Un administrateur doit les ajouter.'}</div>`}
+    ${vs.map(v => { const dem = liste('demandesVehicule').filter(x => x.vehicule === v.id).sort((x, y) => String(y.date).localeCompare(String(x.date)));
+      return html`<div class="card" style="padding:14px;display:flex;flex-direction:column;gap:10px">
+        <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><span style="display:flex;flex-direction:column;gap:2px"><b style="font-size:16px">${v.immat}</b><span class="sub">${v.modele || '—'}</span></span>
+          <span style="display:flex;gap:6px;align-items:center"><span class="pill p-gray">${v.conducteur ? nomU(v.conducteur) : 'Véhicule commun'}</span>${admin && html`<button class="btn sm" onClick=${() => ouvrir('vehicule', { id: v.id })}>Modifier</button>`}</span></div>
+        <div class="btns"><button class="btn sm" style="flex:1" onClick=${() => ouvrir('vdemande', { vehicule: v.id, mode: 'entretien' })}>Demande d'entretien</button><button class="btn sm pri" style="flex:1" onClick=${() => ouvrir('vdemande', { vehicule: v.id, mode: 'probleme' })}>Signaler un problème</button></div>
+        ${dem.length > 0 && html`<div class="list">${dem.map(x => { const ph = liste('fichiers').filter(f => f.categorie === 'vehicule' && f.cible === x.id);
+          return html`<div class="row" style="cursor:default;align-items:flex-start"><span class="grow"><span class="t">${x.type}${x.km ? ' · ' + x.km + ' km' : ''}</span><span class="sub">${x.description || '—'} · ${x.auteur} · ${quand(x.date)}</span>
+          ${x.statut !== 'demande' && x.rdvDate && html`<span class="sub">RDV ${quand(x.rdvDate)} · ${x.rdvCreneau} · ${nomU(x.rdvQui)}${x.garage ? ' · ' + x.garage : ''}</span>`}
+          ${x.statut === 'fait' && x.montant && html`<span class="sub">Montant : ${String(x.montant).replace('.', ',')} €</span>`}
+          ${Pill(ST_VEH[x.statut] || ST_VEH.demande)}
+          ${ph.length > 0 && html`<span class="btns">${ph.map(f => html`<button class="btn sm" onClick=${() => ouvrir('voir', { id: f.id, action: 'fichier.lire', titre: f.nom })}>${f.nom}</button>`)}</span>`}
+          ${admin && x.statut !== 'fait' && html`<button class="btn sm" style="align-self:flex-start;margin-top:4px" onClick=${() => ouvrir(x.statut === 'demande' ? 'vrdv' : 'vfait', { id: x.id })}>${x.statut === 'demande' ? 'RDV pris…' : 'Marquer fait…'}</button>`}</span></div>`; })}</div>`}
+      </div>`; })}`;
+}
+
+function FVehicule({ sh }) {
+  const v = sh.id ? liste('vehicules').find(x => x.id === sh.id) : null;
+  const [f, setF] = useState(v ? { immat: v.immat, modele: v.modele, conducteur: v.conducteur } : { immat: '', modele: '', conducteur: '' });
+  const ok = () => {
+    const data = { id: v ? v.id : uid(), immat: f.immat.trim().toUpperCase(), modele: f.modele.trim(), conducteur: f.conducteur, actif: true };
+    enfiler('vehicule.enregistrer', data, d => { d.vehicules = d.vehicules || []; const x = Object.assign({}, data, { actif: 'oui' }); const i = d.vehicules.findIndex(y => y.id === data.id); if (i >= 0) d.vehicules[i] = x; else d.vehicules.push(x); });
+    fermer(); toast(v ? 'Véhicule modifié' : 'Véhicule ajouté');
+  };
+  const retirer = () => { enfiler('vehicule.enregistrer', { id: v.id, immat: v.immat, modele: v.modele, conducteur: v.conducteur, actif: false }, d => { d.vehicules.find(y => y.id === v.id).actif = 'non'; }); fermer(); toast('Véhicule retiré'); };
+  return html`<${Entete} titre=${v ? v.immat : 'Nouveau véhicule'}/>
+    <label class="f" for="vh-i">Immatriculation<input id="vh-i" class="in" style="text-transform:uppercase" placeholder="AA-123-AA" value=${f.immat} onInput=${e => setF(Object.assign({}, f, { immat: e.target.value }))}/></label>
+    <label class="f" for="vh-m">Marque et modèle<input id="vh-m" class="in" placeholder="Ex. : Peugeot Partner" value=${f.modele} onInput=${e => setF(Object.assign({}, f, { modele: e.target.value }))}/></label>
+    <label class="f" for="vh-c">Attribué à<select id="vh-c" class="in" value=${f.conducteur} onChange=${e => setF(Object.assign({}, f, { conducteur: e.target.value }))}><option value="">Véhicule commun (sans conducteur)</option>${S.data.utilisateurs.filter(u => u.actif).map(u => html`<option value=${u.id}>${u.prenom} ${u.nom}</option>`)}</select></label>
+    <button class="btn pri full" disabled=${!f.immat.trim()} onClick=${ok}>Enregistrer</button>
+    ${v && html`<button class="btn full" onClick=${retirer}>Retirer ce véhicule (vendu, rendu…)</button>`}`;
+}
+
+function FVDemande({ sh }) {
+  const v = liste('vehicules').find(x => x.id === sh.vehicule); const pb = sh.mode === 'probleme';
+  const [type, setType] = useState(pb ? 'Problème signalé' : 'Révision'); const [km, setKm] = useState(''); const [desc, setDesc] = useState(''); const [photo, setPhoto] = useState(null); const [envoi, setEnvoi] = useState(false);
+  const ok = async () => {
+    const id = uid(), data = { id, vehicule: v.id, type, km: km.trim(), description: desc.trim() };
+    const local = d => { d.demandesVehicule = d.demandesVehicule || []; d.demandesVehicule.push(Object.assign({ statut: 'demande', auteur: moi().id, date: maintenantLocal() }, data)); };
+    if (!photo) { enfiler('vdemande.ajouter', data, local); fermer(); toast(pb ? 'Problème signalé aux administrateurs' : 'Demande envoyée'); return; }
+    setEnvoi(true);
+    const r = await direct('vdemande.ajouter', data);
+    if (r && r.ok) { const lu = await lireFichier(photo); await direct('fichier.ajouter', { id: uid(), cible: id, categorie: 'vehicule', nom: lu.nom, mime: lu.mime, base64: lu.base64 }); fermer(); toast(pb ? 'Problème signalé aux administrateurs' : 'Demande envoyée'); }
+    setEnvoi(false);
+  };
+  return html`<${Entete} titre=${(pb ? 'Signaler un problème · ' : 'Entretien · ') + v.immat}/>
+    ${!pb && html`<div class="seg">${['Révision', 'Pneus', 'Autre'].map(x => html`<button class=${'chip' + (type === x ? ' on' : '')} onClick=${() => setType(x)}>${x}</button>`)}</div>`}
+    <label class="f" for="vd-k">Kilométrage au compteur<input id="vd-k" class="in" inputmode="numeric" placeholder="Ex. : 84 500" value=${km} onInput=${e => setKm(e.target.value)}/></label>
+    <label class="f" for="vd-d">${pb ? 'Que se passe-t-il ?' : 'Précisions'}<textarea id="vd-d" class="in" placeholder=${pb ? 'Ex. : voyant moteur allumé depuis ce matin' : 'Ex. : pneus avant usés'} value=${desc} onInput=${e => setDesc(e.target.value)}></textarea></label>
+    <${Dicter} set=${setDesc}/>
+    <label class="btn">${photo ? 'Photo : ' + photo.name : 'Ajouter une photo (facultatif)'}<input type="file" accept="image/*" capture="environment" hidden onChange=${e => setPhoto(e.target.files[0] || null)}/></label>
+    <button class="btn pri full" disabled=${envoi || (pb ? !desc.trim() : !km.trim())} onClick=${ok}>${envoi ? 'Envoi…' : pb ? 'Signaler' : 'Envoyer la demande'}</button>`;
+}
+
+function FVRdv({ sh }) {
+  const x = liste('demandesVehicule').find(y => y.id === sh.id); const v = liste('vehicules').find(y => y.id === x.vehicule);
+  const [date, setDate] = useState(''); const [cr, setCr] = useState('Matin'); const [qui, setQui] = useState(v.conducteur || ''); const [garage, setGarage] = useState('');
+  const ok = () => { enfiler('vdemande.rdv', { id: x.id, date, creneau: cr, qui, garage: garage.trim() }, d => Object.assign(d.demandesVehicule.find(y => y.id === x.id), { statut: 'rdv', rdvDate: date, rdvCreneau: cr, rdvQui: qui, garage: garage.trim() })); fermer(); toast('RDV enregistré'); };
+  return html`<${Entete} titre=${'RDV garage · ' + v.immat}/>
+    <span class="sub">${x.type}${x.km ? ' · ' + x.km + ' km' : ''} · ${v.conducteur ? 'conducteur : ' + nomU(v.conducteur) : 'véhicule commun'}</span>
+    <label class="f" for="vr-d">Date du rendez-vous <span class="pill p-red">Obligatoire</span><input id="vr-d" class="in" type="date" value=${date} onInput=${e => setDate(e.target.value)}/></label>
+    <div class="f">Créneau<div class="chips">${CRENEAUX_RDV.map(c => html`<button class=${'chip' + (cr === c ? ' on' : '')} onClick=${() => setCr(c)}>${c}</button>`)}</div></div>
+    <label class="f" for="vr-q">Qui emmène le véhicule ? <span class="pill p-red">Obligatoire</span><select id="vr-q" class="in" value=${qui} onChange=${e => setQui(e.target.value)}><option value="">Choisir une personne</option>${S.data.utilisateurs.filter(u => u.actif).map(u => html`<option value=${u.id}>${u.prenom} ${u.nom}</option>`)}</select></label>
+    <label class="f" for="vr-g">Garage (facultatif)<input id="vr-g" class="in" placeholder="Ex. : Garage du Centre, Ornans" value=${garage} onInput=${e => setGarage(e.target.value)}/></label>
+    <span class="sub">Avec le lot 4, le rendez-vous s'ajoutera aussi au calendrier et à l'agenda Google de cette personne.</span>
+    <button class="btn pri full" disabled=${!date || !qui} onClick=${ok}>Valider le RDV</button>`;
+}
+
+function FVFait({ sh }) {
+  const x = liste('demandesVehicule').find(y => y.id === sh.id); const v = liste('vehicules').find(y => y.id === x.vehicule);
+  const [garage, setGarage] = useState(x.garage || ''); const [montant, setMontant] = useState(''); const [facture, setFacture] = useState(null); const [envoi, setEnvoi] = useState(false);
+  const ok = async () => {
+    setEnvoi(true);
+    enfiler('vdemande.fait', { id: x.id, garage: garage.trim(), montant: montant.trim() }, d => Object.assign(d.demandesVehicule.find(y => y.id === x.id), { statut: 'fait', garage: garage.trim(), montant: montant.trim() }));
+    if (facture) { const lu = await lireFichier(facture); await direct('fichier.ajouter', { id: uid(), cible: x.id, categorie: 'vehicule', nom: 'Facture ' + lu.nom, mime: lu.mime, base64: lu.base64 }); }
+    setEnvoi(false); fermer(); toast('Entretien enregistré');
+  };
+  return html`<${Entete} titre=${'Entretien fait · ' + v.immat}/>
+    <label class="f" for="vf-g">Garage<input id="vf-g" class="in" value=${garage} onInput=${e => setGarage(e.target.value)}/></label>
+    <label class="f" for="vf-m">Montant (€)<input id="vf-m" class="in" inputmode="decimal" value=${montant} onInput=${e => setMontant(e.target.value)}/></label>
+    <label class="btn">${facture ? 'Facture : ' + facture.name : 'Photo de la facture (facultatif)'}<input type="file" accept="image/*,application/pdf" hidden onChange=${e => setFacture(e.target.files[0] || null)}/></label>
+    <button class="btn pri full" disabled=${envoi} onClick=${ok}>${envoi ? 'Envoi…' : 'Enregistrer'}</button>`;
+}
+
 /* ---------- fenêtres du bas ---------- */
 function Fenetre() {
   const sh = S.sheet; if (!sh) return null;
-  const corps = { plus: FPlus, utilisateur: FUtilisateur, document: FDocument, voir: FVoir, contact: FContact, confirmer: FConfirmer }[sh.kind];
+  const corps = { plus: FPlus, utilisateur: FUtilisateur, document: FDocument, voir: FVoir, contact: FContact, confirmer: FConfirmer, affaire: FAffaire, vehicule: FVehicule, vdemande: FVDemande, vrdv: FVRdv, vfait: FVFait }[sh.kind];
   return html`<div class="sheet-bg" onClick=${e => { if (e.target === e.currentTarget) fermer(); }}><div class="sheet" role="dialog" aria-modal="true"><${corps} sh=${sh}/></div></div>`;
 }
 const Entete = ({ titre }) => html`<div class="hd"><h2 class="sec" style="font-size:17px">${titre}</h2><button class="x" aria-label="Fermer" onClick=${fermer}>×</button></div>`;
@@ -388,6 +674,7 @@ function FPlus() {
   return html`<${Entete} titre=${m.prenom + ' ' + m.nom}/>
     <div class="list">
       ${item('Mon profil', 'Infos, tailles, documents', () => allerA('profil'))}
+      ${item('Véhicules', 'Entretiens, signalements', () => allerA('vehicules'))}
       ${admin && item('Fiches de l’équipe', 'Infos, tailles et documents', () => allerA('fiches'))}
       ${admin && item('Alertes', 'Documents à renouveler', () => allerA('alertes'))}
       ${admin && item('Paramètres', 'Utilisateurs, mode test des mails', () => allerA('parametres'))}
@@ -399,7 +686,7 @@ function FPlus() {
       ${item('Synchroniser maintenant', S.outbox.length ? S.outbox.length + ' saisie(s) en attente' : 'Recharger les données du serveur', () => { fermer(); S.outbox.length ? vider() : recharger(); })}
       ${item('Se déconnecter', S.outbox.length ? 'Attention : ' + S.outbox.length + ' saisie(s) pas encore envoyée(s) seraient perdues' : 'Revenir à l’écran de connexion', () => deconnecter())}
     </div>
-    <span class="sub" style="text-align:center">${DEMO ? 'Mode démo' : 'Serveur ' + ((S.data && S.data.versionServeur) || '?')} · application lot 1</span>`;
+    <span class="sub" style="text-align:center">${DEMO ? 'Mode démo' : 'Serveur ' + ((S.data && S.data.versionServeur) || '?')} · application lot 2</span>`;
 }
 
 function FUtilisateur({ sh }) {
@@ -442,7 +729,7 @@ function lireFichier(file) {
       img.onerror = () => ko(new Error('Image illisible'));
       img.src = url;
     } else {
-      if (file.size > 15 * 1024 * 1024) return ko(new Error('Fichier trop lourd (15 Mo au maximum).'));
+      if (file.size > 20 * 1024 * 1024) return ko(new Error('« ' + file.name + ' » est trop lourd (20 Mo au maximum). Déposez-le directement dans le dossier Drive de l’affaire.'));
       const r = new FileReader(); r.onload = () => ok({ nom: file.name, mime: file.type || 'application/octet-stream', base64: String(r.result).split(',')[1] }); r.onerror = () => ko(r.error); r.readAsDataURL(file);
     }
   });
@@ -475,14 +762,14 @@ function FDocument({ sh }) {
 }
 
 function FVoir({ sh }) {
-  const d = (S.data.documents || []).find(x => x.id === sh.id);
+  const d = sh.action ? { type: sh.titre } : (S.data.documents || []).find(x => x.id === sh.id);
   const [etat, setEtat] = useState({ chargement: true });
   useEffect(() => {
     let url;
     (async () => {
       if (!navigator.onLine) return setEtat({ erreur: 'Il faut du réseau pour ouvrir un document.' });
       try {
-        const r = await appeler('document.lire', { id: sh.id });
+        const r = await appeler(sh.action || 'document.lire', { id: sh.id });
         if (!r.ok) return setEtat({ erreur: r.message });
         const bin = atob(r.base64), a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
         url = URL.createObjectURL(new Blob([a], { type: r.mime }));
@@ -530,7 +817,7 @@ function Appli() {
     <div class="empty">${S.chargement ? 'Chargement de vos données…' : 'Impossible de charger les données. Vérifiez le réseau.'}</div>
     ${!S.chargement && html`<button class="btn pri" onClick=${demarrer}>Réessayer</button>`}<button class="btn" onClick=${() => deconnecter()}>Changer de compte</button></div></div>`;
   const cur = S.nav[S.nav.length - 1];
-  const vues = { home: Accueil, alertes: Alertes, profil: Profil, fiches: Fiches, utilisateurs: Utilisateurs, chantiers: Chantiers, clients: Clients, client: Client, parametres: Parametres };
+  const vues = { home: Accueil, alertes: Alertes, profil: Profil, fiches: Fiches, utilisateurs: Utilisateurs, chantiers: Chantiers, clients: Clients, client: Client, parametres: Parametres, affaire: Affaire, vehicules: Vehicules };
   const Vue = vues[cur.s] || Accueil;
   const attente = S.outbox.length;
   const etat = !S.online ? ['Hors connexion' + (attente ? ' · ' + attente : ''), ' off'] : S.syncing ? ['Synchronisation…', ''] : attente ? [attente + ' en attente', ' off'] : ['À jour', ''];
