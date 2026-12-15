@@ -15,7 +15,15 @@ const pad = n => String(n).padStart(2, '0');
 const JOURS_L = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
 const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
 const iso = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
-const fromIso = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+/** Remet une date au format AAAA-MM-JJ[THH:MM], même si Google Sheets l'a écrite « 15/12/2026 10:05:00 ». */
+const versIso = v => {
+  const s = String(v || '').trim();
+  let m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ T](\d{1,2}):(\d{2}))?/);
+  if (m) return m[3] + '-' + pad(m[2]) + '-' + pad(m[1]) + (m[4] ? 'T' + pad(m[4]) + ':' + m[5] : '');
+  m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2}))?/);
+  return m ? m[1] + '-' + m[2] + '-' + m[3] + (m[4] ? 'T' + pad(m[4]) + ':' + m[5] : '') : '';
+};
+const fromIso = s => { const [y, m, d] = (versIso(s) || '1970-01-01').slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d); };
 const aujourdhui = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
 const joursRestants = e => Math.round((fromIso(e) - aujourdhui()) / 864e5);
 const dateFr = e => { const d = fromIso(e); return pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + '/' + d.getFullYear(); };
@@ -64,12 +72,12 @@ appliquerTheme(THEME);
 
 /* ---------- état ---------- */
 const S = {
-  session: null, data: null, outbox: [], online: navigator.onLine, syncing: false, chargement: true,
+  session: null, data: null, outbox: [], echecs: [], online: navigator.onLine, syncing: false, chargement: true,
   nav: [{ s: 'home' }], tab: 'home', sheet: null, toast: null, voirSalarie: false, reconnexion: false, erreurConnexion: '',
 };
 let rerender = () => {};
 const maj = fn => { fn && fn(S); rerender(); };
-const sauver = () => Promise.all([local.ecrire('data', S.data), local.ecrire('outbox', S.outbox), local.ecrire('session', S.session)]);
+const sauver = () => Promise.all([local.ecrire('data', S.data), local.ecrire('outbox', S.outbox), local.ecrire('echecs', S.echecs), local.ecrire('session', S.session)]);
 function toast(t) { S.toast = t; clearTimeout(toast.t); toast.t = setTimeout(() => maj(s => { s.toast = null; }), 2800); rerender(); }
 
 const moi = () => S.data && S.data.moi;
@@ -117,9 +125,12 @@ async function vider() {
       try { r = await appeler(op.action, op.data, op.opId); } catch (e) { S.online = false; break; }
       S.online = true;
       if (jetonExpire(r)) { reconnecter(); break; }
-      S.outbox.shift(); envoye = true; await sauver();
-      if (!r.ok) toast('Non enregistré : ' + r.message);
-      else if (r.agenda) toast(r.agenda);
+      S.outbox.shift(); envoye = true;
+      if (!r.ok) {
+        if (op.data && op.data.base64) { S.echecs.push(Object.assign({}, op, { message: r.message })); toast('Échec de l’envoi : ' + r.message); }
+        else toast('Non enregistré : ' + r.message);
+      } else if (r.info || r.agenda) toast(r.info || r.agenda);
+      await sauver();
     }
     if (envoye && !S.outbox.length && navigator.onLine && !S.reconnexion) await recharger();
   } finally { S.syncing = false; rerender(); }
@@ -144,6 +155,38 @@ async function direct(action, data) {
   if (!r.ok) { toast(r.message); return r; }
   await recharger();
   return r;
+}
+
+/* ---------- envois en arrière-plan (fichiers, Drive, agenda, mails) ---------- */
+/** « envoi » si l'élément attend dans la file, « echec » si son envoi a échoué, sinon null. */
+const etatEnvoi = (id, action) => S.echecs.some(o => o.data.id === id && (!action || o.action === action)) ? 'echec'
+  : S.outbox.some(o => o.data.id === id && (!action || o.action === action)) ? 'envoi' : null;
+/** Fichiers en attente ou en échec, pour les afficher avant qu'ils soient sur le Drive. */
+const fichiersLocaux = (cible, categorie) => [
+  ...S.outbox.filter(o => o.action === 'fichier.ajouter' && o.data.cible === cible && (!categorie || o.data.categorie === categorie)).map(o => ({ id: o.data.id, nom: o.data.nom, taille: o.data.taille, _etat: 'envoi' })),
+  ...S.echecs.filter(o => o.action === 'fichier.ajouter' && o.data.cible === cible && (!categorie || o.data.categorie === categorie)).map(o => ({ id: o.data.id, nom: o.data.nom, taille: o.data.taille, _etat: 'echec', _op: o })),
+];
+/** Prépare les fichiers (photos réduites) et les met dans la file d'envoi. Renvoie leurs identifiants. */
+async function envoyerFichiers(fichiers, { cible, categorie, prefixe = '' }) {
+  const ids = [];
+  for (const f of fichiers) {
+    try {
+      const lu = await lireFichier(f); const id = uid();
+      enfiler('fichier.ajouter', { id, cible, categorie, nom: prefixe + lu.nom, mime: lu.mime, base64: lu.base64, taille: Math.round(lu.base64.length * 0.75) });
+      ids.push(id);
+    } catch (e) { toast(e.message); }
+  }
+  if (ids.length) toast(ids.length > 1 ? ids.length + ' fichiers en cours d’envoi' : 'Envoi en cours…');
+  return ids;
+}
+function reessayer(op) { S.echecs = S.echecs.filter(o => o.opId !== op.opId); const { message, ...o } = op; S.outbox.push(Object.assign(o, { opId: uid() })); sauver(); rerender(); vider(); }
+function abandonner(op) { S.echecs = S.echecs.filter(o => o.opId !== op.opId); sauver(); rerender(); }
+/** Petite marque d'état : envoi en cours / sur le Drive / échec. */
+function MarqueEnvoi({ etat, op, ok = 'Sur le Drive ✓' }) {
+  if (etat === 'envoi') return html`<span class="pill p-amber">Envoi en cours…</span>`;
+  if (etat === 'echec') return html`<span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><span class="pill p-red">Échec${op && op.message ? ' : ' + op.message : ''}</span>
+    ${op && html`<button class="btn sm" onClick=${() => reessayer(op)}>Réessayer</button><button class="btn sm" onClick=${() => abandonner(op)}>Abandonner</button>`}</span>`;
+  return ok ? html`<span class="pill p-green">${ok}</span>` : null;
 }
 
 /* ---------- connexion Google ---------- */
@@ -183,7 +226,8 @@ async function deconnecter(garderMessage) {
   if (!DEMO && window.google && google.accounts) google.accounts.id.disableAutoSelect();
   S.session = null; S.data = null; S.outbox = []; S.nav = [{ s: 'home' }]; S.tab = 'home'; S.sheet = null; S.voirSalarie = false;
   if (!garderMessage) S.erreurConnexion = '';
-  await Promise.all([local.effacer('data'), local.effacer('outbox'), local.effacer('session')]);
+  S.echecs = [];
+  await Promise.all([local.effacer('data'), local.effacer('outbox'), local.effacer('echecs'), local.effacer('session')]);
   rerender();
 }
 
@@ -191,6 +235,7 @@ async function demarrer() {
   S.chargement = true; rerender();
   if (!DEMO) {
     S.outbox = (await local.lire('outbox')) || [];
+    S.echecs = (await local.lire('echecs')) || [];
     const cache = await local.lire('data');
     if (cache && cache.moi && S.session) S.data = cache;
   }
@@ -212,6 +257,7 @@ const I = {
   bell: html`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/></svg>`,
   cal: html`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>`,
   hard: html`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18h18M5 18v-2a7 7 0 0 1 14 0v2M10 9V5h4v4"/></svg>`,
+  car: html`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 13l2-5.5A2 2 0 0 1 6.9 6h10.2a2 2 0 0 1 1.9 1.5L21 13v4a1 1 0 0 1-1 1h-1.5M3 13v4a1 1 0 0 0 1 1h1.5M3 13h18"/><circle cx="7.5" cy="17.5" r="1.8"/><circle cx="16.5" cy="17.5" r="1.8"/></svg>`,
   mic: html`<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>`,
   plus: html`<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>`,
   ok: html`<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>`,
@@ -265,6 +311,9 @@ function Accueil() {
   const mesAlertes = (S.data.documents || []).filter(x => x.utilisateur === m.id && docAlerte(x)).length;
   const al = admin ? alertes().length : 0;
   const rdvAuj = rdvDuJour(iso(new Date()), m.id).length;
+  const dems = S.data.demandesVehicule || [];
+  const vehAttente = admin ? dems.filter(x => x.statut === 'demande').length : 0;
+  const monRdv = dems.filter(x => x.statut === 'rdv' && x.rdvQui === m.id && x.rdvDate >= iso(new Date())).sort((a, b) => a.rdvDate.localeCompare(b.rdvDate))[0];
   return html`
     <div style="display:flex;flex-direction:column;gap:2px">
       <span class="sub">${JOURS_L[d.getDay()]} ${d.getDate()} ${MOIS[d.getMonth()]}</span>
@@ -274,8 +323,10 @@ function Accueil() {
     <div class="home-grid">
       <button class="htile" onClick=${() => go('profil', {})}>${mesAlertes > 0 && html`<span class="badge">${mesAlertes}</span>`}<span class="ic">${I.user}</span><b>Mon profil</b><small>${mesAlertes ? mesAlertes + ' document(s) à renouveler' : 'Infos, tailles, documents'}</small></button>
       <button class="htile" onClick=${() => onglet('planning')}><span class="ic">${I.cal}</span><b>Calendrier</b><small>${rdvAuj ? rdvAuj + ' rendez-vous aujourd’hui' : 'Rien pour vous aujourd’hui'}</small></button>
-      <button class=${'htile' + (admin ? '' : ' wide')} onClick=${() => onglet('chantiers')}><span class="ic">${I.hard}</span><b>Chantiers</b><small>Affaires, suivi de chantier, clients</small></button>
+      <button class="htile" onClick=${() => onglet('chantiers')}><span class="ic">${I.hard}</span><b>Chantiers</b><small>Affaires, suivi de chantier, clients</small></button>
       ${admin && html`<button class="htile al" onClick=${() => go('alertes')}>${al > 0 && html`<span class="badge">${al}</span>`}<span class="ic">${I.bell}</span><b>Alertes</b><small>${al ? al + ' à traiter' : 'Rien à traiter'}</small></button>`}
+      <button class=${'htile' + (admin ? ' wide' : '')} onClick=${() => go('vehicules')}>${vehAttente > 0 && html`<span class="badge">${vehAttente}</span>`}<span class="ic">${I.car}</span><b>Véhicules</b>
+        <small>${monRdv ? 'RDV garage le ' + quand(monRdv.rdvDate) + (monRdv.rdvCreneau ? ' · ' + monRdv.rdvCreneau.toLowerCase() : '') : vehAttente ? vehAttente + ' demande(s) en attente' : 'Entretiens, signalements'}</small></button>
     </div>
     <h2 class="sec">Bientôt</h2>
     <div class="soon">${['Maintenance préventive', 'Atelier', 'Stock', 'Outillage'].map(x => html`<div>${x}<span class="pill p-gray">Bientôt</span></div>`)}</div>`;
@@ -313,8 +364,9 @@ function Profil({ id }) {
     <div style="display:flex;justify-content:space-between;align-items:center"><h2 class="sec">Documents</h2>${admin && html`<button class="btn sm" onClick=${() => ouvrir('document', { utilisateur: uid_ })}>+ Ajouter</button>`}</div>
     <div class="list">${docs.length ? docs.map(d => html`<div class="row" style="cursor:default;align-items:flex-start"><span class="ftype">${ext(d.nomFichier)}</span>
       <span class="grow"><span class="t">${d.type}</span>${d.detail && html`<span class="sub">${d.detail}</span>`}${Pill(docEtat(d))}
-        <span class="btns" style="margin-top:6px">${d.aFichier && html`<button class="btn sm" onClick=${() => ouvrir('voir', { id: d.id })}>Voir</button>`}
-        ${admin && html`<button class="btn sm" onClick=${() => ouvrir('confirmer', { texte: 'Supprimer « ' + d.type + ' » de la fiche de ' + u.prenom + ' ? Le fichier est mis à la corbeille du Drive.', ok: () => direct('document.supprimer', { id: d.id }).then(r => r && r.ok && toast('Document supprimé')) })}>Supprimer</button>`}</span></span></div>`)
+        ${etatEnvoi(d.id, 'document.ajouter') && html`<${MarqueEnvoi} etat=${etatEnvoi(d.id, 'document.ajouter')} op=${S.echecs.find(o => o.data.id === d.id)}/>`}
+        <span class="btns" style="margin-top:6px">${d.aFichier && !etatEnvoi(d.id, 'document.ajouter') && html`<button class="btn sm" onClick=${() => ouvrir('voir', { id: d.id })}>Voir</button>`}
+        ${admin && html`<button class="btn sm" onClick=${() => ouvrir('confirmer', { texte: 'Supprimer « ' + d.type + ' » de la fiche de ' + u.prenom + ' ? Le fichier est mis à la corbeille du Drive.', ok: () => enfiler('document.supprimer', { id: d.id }, x => { x.documents = x.documents.filter(y => y.id !== d.id); }) })}>Supprimer</button>`}</span></span></div>`)
       : html`<div class="empty">Aucun document.</div>`}</div>
     <span class="sub">${admin ? 'Les documents sont rangés dans le dossier Drive privé « Salariés ». Seuls les administrateurs et le salarié concerné peuvent les voir.' : 'Vos documents sont ajoutés par un administrateur. Vous seul et les administrateurs pouvez les voir.'}</span>`;
 }
@@ -396,7 +448,7 @@ const CRENEAUX_RDV = ['Matin', 'Après-midi', 'Journée'];
 const liste = k => (S.data && S.data[k]) || [];
 const affaire = id => liste('affaires').find(a => a.id === id);
 const maintenantLocal = () => { const d = new Date(); return iso(d) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()); };
-const quand = s => { if (!s) return ''; const [j, h] = String(s).split('T'); const d = fromIso(j); return pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + (h ? ' à ' + h.slice(0, 5) : ''); };
+const quand = s => { const v = versIso(s); if (!v) return ''; const [j, h] = v.split('T'); const d = fromIso(j); return pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + (h ? ' à ' + h.slice(0, 5) : ''); };
 const heuresFr = n => String(Math.round(Number(n) * 100) / 100).replace('.', ',') + ' h';
 
 /* Dictée : la reconnaissance vocale du navigateur (Chrome, Safari). Sinon, le micro du clavier. */
@@ -527,13 +579,9 @@ function Suivi({ a }) {
     const id = uid(), lignes = reste.split('\n').map(x => x.trim()).filter(Boolean);
     const data = { id, affaire: a.id, date, heures, travaux: trav.trim(), reste: lignes };
     const local = d => { d.suivi = d.suivi || []; d.suivi.push({ id, affaire: a.id, date, auteur: moi().id, heures: String(heures), travaux: data.travaux, reste: lignes.join('\n'), creeLe: maintenantLocal() }); d.taches = d.taches || []; lignes.forEach((t, i) => d.taches.push({ id: id + '-r' + i, affaire: a.id, type: 'tache', texte: t, fait: 'non', creePar: moi().id, creeLe: maintenantLocal() })); };
-    if (!photos.length) { enfiler('suivi.ajouter', data, local); toast('Suivi enregistré'); }
-    else {
-      setEnvoi(true);
-      const r = await direct('suivi.ajouter', data);
-      if (r && r.ok) { for (const p of photos) { const lu = await lireFichier(p); await direct('fichier.ajouter', { id: uid(), cible: id, categorie: 'suivi', nom: lu.nom, mime: lu.mime, base64: lu.base64 }); } toast('Suivi et photos enregistrés'); }
-      setEnvoi(false); if (!r || !r.ok) return;
-    }
+    enfiler('suivi.ajouter', data, local);
+    if (photos.length) { setEnvoi(true); await envoyerFichiers(photos, { cible: id, categorie: 'suivi' }); setEnvoi(false); }
+    toast(photos.length ? 'Suivi enregistré, photos en cours d’envoi' : 'Suivi enregistré');
     setH(''); setTrav(''); setReste(''); setPhotos([]);
   };
   return html`<div class="card" style="padding:12px 14px;display:flex;justify-content:space-between;align-items:baseline"><span class="sub">Heures passées sur l'affaire</span><b style="font-size:20px;font-variant-numeric:tabular-nums">${heuresFr(total)}</b></div>
@@ -546,38 +594,29 @@ function Suivi({ a }) {
       <div class="f">Photos (facultatif)<div class="btns"><label class="btn sm" style="flex:1">Prendre une photo<input type="file" accept="image/*" capture="environment" hidden onChange=${e => { setPhotos(p => [...p, ...e.target.files]); e.target.value = ''; }}/></label>
         <label class="btn sm" style="flex:1">Choisir des photos<input type="file" accept="image/*" multiple hidden onChange=${e => { setPhotos(p => [...p, ...e.target.files]); e.target.value = ''; }}/></label></div>
         ${photos.length > 0 && html`<span class="sub">${photos.length} photo(s) : ${photos.map(p => p.name).join(', ')}</span>`}</div>
-      <span class="sub">Ces heures servent au suivi de l'affaire. Le pointage se fera à part (lot 5).${photos.length ? ' Les photos demandent du réseau.' : ''}</span>
-      <button class="btn pri" disabled=${envoi || !heures || !trav.trim()} onClick=${ok}>${envoi ? 'Envoi…' : 'Enregistrer le suivi du jour'}</button></div>
-    ${entrees.map(e => { const ph = liste('fichiers').filter(f => f.categorie === 'suivi' && f.cible === e.id);
+      <span class="sub">Ces heures servent au suivi de l'affaire. Le pointage se fera à part (lot 5).</span>
+      <button class="btn pri" disabled=${envoi || !heures || !trav.trim()} onClick=${ok}>${envoi ? 'Préparation des photos…' : 'Enregistrer le suivi du jour'}</button></div>
+    ${entrees.map(e => { const ph = [...fichiersLocaux(e.id, 'suivi'), ...liste('fichiers').filter(f => f.categorie === 'suivi' && f.cible === e.id)];
       return html`<div class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px">
         <div style="display:flex;justify-content:space-between;gap:8px"><span class="sub"><b style="color:var(--ink)">${e.auteur}</b> · ${quand(e.date)}</span><b>${heuresFr(e.heures)}</b></div>
         <span style="line-height:1.5;white-space:pre-wrap">${e.travaux}</span>
         ${e.reste && html`<div class="note"><b style="color:var(--ink)">Reste à faire :</b> ${String(e.reste).split('\n').join(' · ')}</div>`}
-        ${ph.length > 0 && html`<div class="btns">${ph.map(f => html`<button class="btn sm" onClick=${() => ouvrir('voir', { id: f.id, action: 'fichier.lire', titre: f.nom })}>Photo · ${f.nom}</button>`)}</div>`}</div>`; })}
+        ${ph.length > 0 && html`<div class="btns">${ph.map(f => f._etat ? html`<span style="display:flex;gap:6px;align-items:center"><span class="sub">${f.nom}</span><${MarqueEnvoi} etat=${f._etat} op=${f._op}/></span>` : html`<button class="btn sm" onClick=${() => ouvrir('voir', { id: f.id, action: 'fichier.lire', titre: f.nom })}>Photo · ${f.nom}</button>`)}</div>`}</div>`; })}
     ${!entrees.length && html`<div class="empty">Aucune entrée de suivi pour l'instant.</div>`}`;
 }
 
 function Fichiers({ cible, categorie }) {
-  const [envoi, setEnvoi] = useState('');
-  const fichiers = liste('fichiers').filter(f => f.cible === cible && f.categorie === categorie).sort((x, y) => String(y.date).localeCompare(String(x.date)));
-  const ajouter = async e => {
-    const fs = [...e.target.files]; e.target.value = ''; if (!fs.length) return;
-    for (let i = 0; i < fs.length; i++) {
-      setEnvoi('Envoi ' + (i + 1) + '/' + fs.length + '…');
-      try { const lu = await lireFichier(fs[i]); const r = await direct('fichier.ajouter', { id: uid(), cible, categorie, nom: lu.nom, mime: lu.mime, base64: lu.base64 }); if (!r || !r.ok) break; }
-      catch (err) { toast(err.message); break; }
-    }
-    setEnvoi(''); toast('Fichier(s) ajouté(s)');
-  };
-  const suppr = f => ouvrir('confirmer', { texte: 'Supprimer « ' + f.nom + ' » ? Il est mis à la corbeille du Drive.', ok: () => direct('fichier.supprimer', { id: f.id }) });
-  return html`<div class="btns"><label class="btn pri" style="flex:1">Prendre une photo<input type="file" accept="image/*" capture="environment" hidden disabled=${!!envoi} onChange=${ajouter}/></label>
-      <label class="btn" style="flex:1">Joindre un fichier<input type="file" multiple hidden disabled=${!!envoi} onChange=${ajouter}/></label></div>
-    ${envoi && html`<div class="note">${envoi}</div>`}
-    <span class="sub">Photos, plans PDF, schémas SEE Electrical, programmes automates… (20 Mo au plus par fichier ; au-delà, déposez-le dans le dossier Drive de l'affaire). Il faut du réseau.</span>
-    <div class="list">${fichiers.length ? fichiers.map(f => html`<div class="row" style="cursor:default"><span class="ftype">${ext(f.nom)}</span>
-      <span class="grow"><span class="t">${f.nom}</span><span class="sub">${f.auteur} · ${quand(f.date)} · ${(Number(f.taille) / 1048576).toFixed(1).replace('.', ',')} Mo</span></span>
-      <span class="btns" style="flex-shrink:0"><button class="btn sm" onClick=${() => ouvrir('voir', { id: f.id, action: 'fichier.lire', titre: f.nom })}>Voir</button>
-      ${(f.auteur === moi().id || estAdmin()) && html`<button class="x" style="width:36px;height:36px;font-size:15px" aria-label=${'Supprimer ' + f.nom} onClick=${() => suppr(f)}>×</button>`}</span></div>`)
+  const fichiers = [...fichiersLocaux(cible, categorie), ...liste('fichiers').filter(f => f.cible === cible && f.categorie === categorie).sort((x, y) => String(y.date).localeCompare(String(x.date)))];
+  const ajouter = e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) envoyerFichiers(fs, { cible, categorie }); };
+  const suppr = f => ouvrir('confirmer', { texte: 'Supprimer « ' + f.nom + ' » ? Il est mis à la corbeille du Drive.', ok: () => enfiler('fichier.supprimer', { id: f.id }, d => { d.fichiers = d.fichiers.filter(x => x.id !== f.id); }) });
+  return html`<div class="btns"><label class="btn pri" style="flex:1">Prendre une photo<input type="file" accept="image/*" capture="environment" hidden onChange=${ajouter}/></label>
+      <label class="btn" style="flex:1">Joindre un fichier<input type="file" multiple hidden onChange=${ajouter}/></label></div>
+    <span class="sub">Photos, plans PDF, schémas SEE Electrical, programmes automates… (20 Mo au plus par fichier ; au-delà, déposez-le dans le dossier Drive). L'envoi se fait en arrière-plan, même sans réseau : il partira dès que possible.</span>
+    <div class="list">${fichiers.length ? fichiers.map(f => html`<div class="row" style="cursor:default;align-items:flex-start"><span class="ftype">${ext(f.nom)}</span>
+      <span class="grow"><span class="t">${f.nom}</span>${!f._etat && html`<span class="sub">${f.auteur} · ${quand(f.date)} · ${(Number(f.taille) / 1048576).toFixed(1).replace('.', ',')} Mo</span>`}
+        <${MarqueEnvoi} etat=${f._etat} op=${f._op}/></span>
+      ${!f._etat && html`<span class="btns" style="flex-shrink:0"><button class="btn sm" onClick=${() => ouvrir('voir', { id: f.id, action: 'fichier.lire', titre: f.nom })}>Voir</button>
+      ${(f.auteur === moi().id || estAdmin()) && html`<button class="x" style="width:36px;height:36px;font-size:15px" aria-label=${'Supprimer ' + f.nom} onClick=${() => suppr(f)}>×</button>`}</span>`}</div>`)
       : html`<div class="empty">Aucun fichier pour l'instant.</div>`}</div>`;
 }
 
@@ -593,12 +632,13 @@ function Vehicules() {
         <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><span style="display:flex;flex-direction:column;gap:2px"><b style="font-size:16px">${v.immat}</b><span class="sub">${v.modele || '—'}</span></span>
           <span style="display:flex;gap:6px;align-items:center"><span class="pill p-gray">${v.conducteur ? nomU(v.conducteur) : 'Véhicule commun'}</span>${admin && html`<button class="btn sm" onClick=${() => ouvrir('vehicule', { id: v.id })}>Modifier</button>`}</span></div>
         <div class="btns"><button class="btn sm" style="flex:1" onClick=${() => ouvrir('vdemande', { vehicule: v.id, mode: 'entretien' })}>Demande d'entretien</button><button class="btn sm pri" style="flex:1" onClick=${() => ouvrir('vdemande', { vehicule: v.id, mode: 'probleme' })}>Signaler un problème</button></div>
-        ${dem.length > 0 && html`<div class="list">${dem.map(x => { const ph = liste('fichiers').filter(f => f.categorie === 'vehicule' && f.cible === x.id);
+        ${dem.length > 0 && html`<div class="list">${dem.map(x => { const ph = [...fichiersLocaux(x.id, 'vehicule'), ...liste('fichiers').filter(f => f.categorie === 'vehicule' && f.cible === x.id)];
           return html`<div class="row" style="cursor:default;align-items:flex-start"><span class="grow"><span class="t">${x.type}${x.km ? ' · ' + x.km + ' km' : ''}</span><span class="sub">${x.description || '—'} · ${x.auteur} · ${quand(x.date)}</span>
           ${x.statut !== 'demande' && x.rdvDate && html`<span class="sub">RDV ${quand(x.rdvDate)} · ${x.rdvCreneau} · ${nomU(x.rdvQui)}${x.garage ? ' · ' + x.garage : ''}</span>`}
+          ${x.statut === 'rdv' && html`<${MarqueEnvoi} etat=${etatEnvoi(x.id, 'vdemande.rdv')} ok=${x.agenda ? 'Agenda Google ✓' : ''}/>`}${x.statut === 'rdv' && !x.agenda && !etatEnvoi(x.id, 'vdemande.rdv') && html`<span class="pill p-gray">Pas dans l'agenda Google (agenda pas partagé)</span>`}
           ${x.statut === 'fait' && x.montant && html`<span class="sub">Montant : ${String(x.montant).replace('.', ',')} €</span>`}
           ${Pill(ST_VEH[x.statut] || ST_VEH.demande)}
-          ${ph.length > 0 && html`<span class="btns">${ph.map(f => html`<button class="btn sm" onClick=${() => ouvrir('voir', { id: f.id, action: 'fichier.lire', titre: f.nom })}>${f.nom}</button>`)}</span>`}
+          ${ph.length > 0 && html`<span class="btns">${ph.map(f => f._etat ? html`<span style="display:flex;gap:6px;align-items:center"><span class="sub">${f.nom}</span><${MarqueEnvoi} etat=${f._etat} op=${f._op}/></span>` : html`<button class="btn sm" onClick=${() => ouvrir('voir', { id: f.id, action: 'fichier.lire', titre: f.nom })}>${f.nom}</button>`)}</span>`}
           ${admin && x.statut !== 'fait' && html`<button class="btn sm" style="align-self:flex-start;margin-top:4px" onClick=${() => ouvrir(x.statut === 'demande' ? 'vrdv' : 'vfait', { id: x.id })}>${x.statut === 'demande' ? 'RDV pris…' : 'Marquer fait…'}</button>`}</span></div>`; })}</div>`}
       </div>`; })}`;
 }
@@ -626,11 +666,9 @@ function FVDemande({ sh }) {
   const ok = async () => {
     const id = uid(), data = { id, vehicule: v.id, type, km: km.trim(), description: desc.trim() };
     const local = d => { d.demandesVehicule = d.demandesVehicule || []; d.demandesVehicule.push(Object.assign({ statut: 'demande', auteur: moi().id, date: maintenantLocal() }, data)); };
-    if (!photo) { enfiler('vdemande.ajouter', data, local); fermer(); toast(pb ? 'Problème signalé aux administrateurs' : 'Demande envoyée'); return; }
-    setEnvoi(true);
-    const r = await direct('vdemande.ajouter', data);
-    if (r && r.ok) { const lu = await lireFichier(photo); await direct('fichier.ajouter', { id: uid(), cible: id, categorie: 'vehicule', nom: lu.nom, mime: lu.mime, base64: lu.base64 }); fermer(); toast(pb ? 'Problème signalé aux administrateurs' : 'Demande envoyée'); }
-    setEnvoi(false);
+    enfiler('vdemande.ajouter', data, local);
+    if (photo) { setEnvoi(true); await envoyerFichiers([photo], { cible: id, categorie: 'vehicule' }); setEnvoi(false); }
+    fermer(); toast(pb ? 'Problème signalé aux administrateurs' : 'Demande envoyée');
   };
   return html`<${Entete} titre=${(pb ? 'Signaler un problème · ' : 'Entretien · ') + v.immat}/>
     ${!pb && html`<div class="seg">${['Révision', 'Pneus', 'Autre'].map(x => html`<button class=${'chip' + (type === x ? ' on' : '')} onClick=${() => setType(x)}>${x}</button>`)}</div>`}
@@ -664,8 +702,8 @@ function FVFait({ sh }) {
   const ok = async () => {
     setEnvoi(true);
     enfiler('vdemande.fait', { id: x.id, garage: garage.trim(), montant: montant.trim() }, d => Object.assign(d.demandesVehicule.find(y => y.id === x.id), { statut: 'fait', garage: garage.trim(), montant: montant.trim() }));
-    if (facture) { const lu = await lireFichier(facture); await direct('fichier.ajouter', { id: uid(), cible: x.id, categorie: 'vehicule', nom: 'Facture ' + lu.nom, mime: lu.mime, base64: lu.base64 }); }
-    setEnvoi(false); fermer(); toast('Entretien enregistré');
+    if (facture) await envoyerFichiers([facture], { cible: x.id, categorie: 'vehicule', prefixe: 'Facture ' });
+    setEnvoi(false); fermer(); toast(facture ? 'Entretien enregistré, facture en cours d’envoi' : 'Entretien enregistré');
   };
   return html`<${Entete} titre=${'Entretien fait · ' + v.immat}/>
     <label class="f" for="vf-g">Garage<input id="vf-g" class="in" value=${garage} onInput=${e => setGarage(e.target.value)}/></label>
@@ -743,16 +781,10 @@ function FIntervention({ sh }) {
       d.interventions.unshift(Object.assign({}, data, { numero: '', statut: 'aplanifier', tech1: estAdmin() ? '' : moi().id, tech2: '', jours: '', creneau: '', creePar: moi().id, creeLe: maintenantLocal(), maj: maintenantLocal(), affaire: aff || (data.nouvelleAffaire ? data.nouvelleAffaire.id : '') }));
       if (data.nouvelleAffaire) { d.affaires = d.affaires || []; d.affaires.unshift({ id: data.nouvelleAffaire.id, numero: '', client: cid, titre: data.nouvelleAffaire.titre, statut: 'chiffrage', creePar: moi().id, creeLe: maintenantLocal(), maj: maintenantLocal() }); }
     };
-    if (!fichiers.length) enfiler('intervention.creer', data, local);
-    else {
-      setEnvoi(true);
-      const r = await direct('intervention.creer', data);
-      if (!r || !r.ok) { setEnvoi(false); setErr(r ? r.message : 'Pas de réseau : enregistrez sans les fichiers, et ajoutez-les plus tard depuis la fiche.'); return; }
-      for (const f of fichiers) { try { const lu = await lireFichier(f); await direct('fichier.ajouter', { id: uid(), cible: id, categorie: 'intervention', nom: lu.nom, mime: lu.mime, base64: lu.base64 }); } catch (e) { toast(e.message); } }
-      setEnvoi(false);
-    }
+    enfiler('intervention.creer', data, local);
+    if (fichiers.length) { setEnvoi(true); await envoyerFichiers(fichiers, { cible: id, categorie: 'intervention' }); setEnvoi(false); }
     maj(s => { s.sheet = null; s.nav.push({ s: 'intervention', id }); });
-    toast(visite ? 'Visite pour devis créée' : 'Intervention créée');
+    toast((visite ? 'Visite pour devis créée' : 'Intervention créée') + (fichiers.length ? ', fichiers en cours d’envoi' : ''));
   };
   return html`<${Entete} titre=${visite ? 'Nouvelle visite pour devis' : 'Nouvelle intervention'}/>
     <div class="seg"><button class=${'chip' + (!visite ? ' on' : '')} onClick=${() => setCat('intervention')}>Intervention</button><button class=${'chip' + (visite ? ' on' : '')} onClick=${() => setCat('visite')}>Rendez-vous (visite pour devis)</button></div>
@@ -766,9 +798,9 @@ function FIntervention({ sh }) {
       <label class="f" for="ni-os">N° d'ordre de service ou bon de commande ${c && oui(c.osObligatoire) ? html`<span class="pill p-red">Obligatoire pour ce client</span>` : '(facultatif)'}<input id="ni-os" class="in" value=${os} onInput=${e => setOs(e.target.value)}/></label>`}
     <div class="f">Photos ou documents (facultatif)<div class="btns"><label class="btn sm" style="flex:1">Prendre une photo<input type="file" accept="image/*" capture="environment" hidden onChange=${e => { setFichiers(p => [...p, ...e.target.files]); e.target.value = ''; }}/></label>
       <label class="btn sm" style="flex:1">Joindre un fichier<input type="file" multiple hidden onChange=${e => { setFichiers(p => [...p, ...e.target.files]); e.target.value = ''; }}/></label></div>
-      ${fichiers.length > 0 && html`<span class="sub">${fichiers.map(f => f.name).join(', ')} · il faut du réseau pour les envoyer</span>`}</div>
+      ${fichiers.length > 0 && html`<span class="sub">${fichiers.map(f => f.name).join(', ')} · envoyés en arrière-plan</span>`}</div>
     <${ErreurNote} t=${err}/>
-    <button class="btn pri full" disabled=${envoi || !c || !desc.trim() || osManquant} onClick=${ok}>${envoi ? 'Envoi…' : visite ? 'Créer la visite' : 'Créer l’intervention'}</button>
+    <button class="btn pri full" disabled=${envoi || !c || !desc.trim() || osManquant} onClick=${ok}>${envoi ? 'Préparation des fichiers…' : visite ? 'Créer la visite' : 'Créer l’intervention'}</button>
     ${!estAdmin() && html`<span class="sub">Un administrateur la planifiera.</span>`}`;
 }
 
@@ -820,6 +852,8 @@ function Intervention({ id }) {
       ${i.os && html`<dt>N° OS</dt><dd>${i.os}</dd>`}
       <dt>Quand</dt><dd>${joursDe(i).length ? joursDe(i).map(jourCourt).join(', ') + ' · ' + i.creneau : 'Pas encore planifiée'}</dd>
       <dt>Équipe</dt><dd>${equipe(i).length ? equipe(i).map(nomU).join(' + ') : 'À choisir à la planification'}</dd>
+      ${joursDe(i).length > 0 && html`<dt>Agenda Google</dt><dd style="display:flex;flex-direction:column;gap:4px;align-items:flex-start">${etatEnvoi(i.id, 'intervention.planifier') ? html`<${MarqueEnvoi} etat="envoi"/>`
+        : equipe(i).map(t => { const e = (i.agendaEtat || {})[t]; return html`<span class=${'pill ' + (e === 'ok' ? 'p-green' : e ? 'p-red' : 'p-gray')} style="white-space:normal;height:auto;text-align:left">${(utilisateur(t) || { prenom: t }).prenom} : ${e === 'ok' ? 'dans l’agenda ✓' : e ? 'pas dans l’agenda (' + e.replace(' avec sce.appli', '') + ')' : 'en attente'}</span>`; })}</dd>`}
       ${a && html`<dt>Affaire</dt><dd><button class="back" style="display:inline;padding:0;min-height:0;color:var(--brand-text);text-align:left" onClick=${() => go('affaire', { id: a.id })}>${(a.numero ? a.numero + ' · ' : '') + a.titre}</button></dd>`}
       ${origine && html`<dt>Visite</dt><dd><button class="back" style="display:inline;padding:0;min-height:0;color:var(--brand-text);text-align:left" onClick=${() => go('intervention', { id: origine.id })}>${origine.numero || 'Visite pour devis'} · notes et photos</button></dd>`}
       ${travaux && html`<dt>Travaux</dt><dd><button class="back" style="display:inline;padding:0;min-height:0;color:var(--brand-text);text-align:left" onClick=${() => go('intervention', { id: travaux.id })}>${travaux.numero || 'Intervention'} · ${stItv(travaux)[0]}</button></dd>`}
@@ -829,9 +863,10 @@ function Intervention({ id }) {
     <div class="tabs">${tabs.map(([k, l]) => html`<button class=${ongEff === k ? 'on' : ''} onClick=${() => setOng(k)}>${l}</button>`)}</div>
     ${ongEff === 'bons' && html`<div class="list">${bons.length ? bons.map(b => html`<div class="row" style="cursor:default;align-items:flex-start"><span class="grow">
         <span class="t">${b.numero} · ${quand(b.date)}${b.arrivee ? ' · ' + b.arrivee + '–' + b.depart : ''}</span><span class="sub">${b.auteur} · ${String(b.travaux).slice(0, 90)}</span>
-        ${b.valideLe ? Pill([b.mode === 'mail' ? 'Validé par mail (' + b.validePar + ')' : 'Signé par ' + (b.signataire || 'le client'), 'p-green']) : Pill(['En attente de validation par mail', 'p-amber'])}
+        ${etatEnvoi(b.id, 'bon.creer') ? html`<${MarqueEnvoi} etat=${etatEnvoi(b.id, 'bon.creer')}/>` : b.valideLe ? Pill([b.mode === 'mail' ? 'Validé par mail (' + b.validePar + ')' : 'Signé par ' + (b.signataire || 'le client'), 'p-green']) : Pill(['En attente de validation par mail', 'p-amber'])}
+        ${!etatEnvoi(b.id, 'bon.creer') && b.pdfId !== undefined && html`<span class="pill p-green">PDF sur le Drive et envoyé ✓</span>`}
         <span class="btns" style="margin-top:6px">${b.pdfId !== undefined && html`<button class="btn sm" onClick=${() => ouvrir('voir', { id: b.id, action: 'bon.lire', titre: b.numero })}>Voir le PDF</button>`}
-          ${!b.valideLe && moiTech && html`<button class="btn sm" onClick=${() => direct('bon.relancer', { id: b.id }).then(r => r && r.ok && toast('Relance : ' + r.envoi))}>Renvoyer le mail</button>`}</span></span></div>`)
+          ${!b.valideLe && moiTech && html`<button class="btn sm" disabled=${!!etatEnvoi(b.id, 'bon.relancer')} onClick=${() => { enfiler('bon.relancer', { id: b.id }); toast('Relance en cours d’envoi…'); }}>${etatEnvoi(b.id, 'bon.relancer') ? 'Relance en cours…' : 'Renvoyer le mail'}</button>`}</span></span></div>`)
       : html`<div class="empty">Aucun bon pour l'instant.</div>`}</div>`}
     ${ongEff === 'notes' && html`<${Notes} cible=${id}/>`}
     ${ongEff === 'fichiers' && html`<${Fichiers} cible=${id} categorie="intervention"/>`}`;
@@ -897,12 +932,9 @@ function FBon({ sh }) {
   const addMat = () => { if (!md.trim()) return; setMat([...mat, { d: md.trim(), q: mq.trim() || '1' }]); setMd(''); setMq('1'); };
   const ajouterPhotos = async e => {
     const fs = [...e.target.files]; e.target.value = ''; if (!fs.length) return;
-    for (let n = 0; n < fs.length; n++) {
-      setEnvoiPhoto('Envoi photo ' + (n + 1) + '/' + fs.length + '…');
-      try { const lu = await lireFichier(fs[n]); const id = uid(); const r = await direct('fichier.ajouter', { id, cible: i.id, categorie: 'intervention', nom: 'Bon ' + f.date + ' ' + lu.nom, mime: lu.mime, base64: lu.base64 }); if (r && r.ok) setPhotos(p => [...p, id]); else break; }
-      catch (err) { toast(err.message); break; }
-    }
-    setEnvoiPhoto('');
+    setEnvoiPhoto('Préparation des photos…');
+    const ids = await envoyerFichiers(fs, { cible: i.id, categorie: 'intervention', prefixe: 'Bon ' + f.date + ' ' });
+    setPhotos(p => [...p, ...ids]); setEnvoiPhoto('');
   };
   const pret = f.travaux.trim() && f.arrivee && (mode === 'signature' ? !!sig : tous.length > 0) && confirme;
   const ok = () => {
@@ -913,7 +945,7 @@ function FBon({ sh }) {
       d.bons = d.bons || []; d.bons.unshift({ id, numero: 'Bon en cours d’envoi', intervention: i.id, date: f.date, auteur: moi().id, arrivee: f.arrivee, depart: f.depart, travaux: data.travaux, mode, signataire: data.signataire, valideLe: mode === 'signature' ? maintenantLocal() : '', validePar: mode === 'signature' ? data.signataire : '', termine: f.termine ? 'oui' : 'non' });
       const x = d.interventions.find(y => y.id === i.id); if (f.termine) x.statut = 'terminee'; else if (['aplanifier', 'planifiee'].includes(x.statut)) x.statut = 'encours';
     });
-    fermer(); toast(navigator.onLine ? 'Bon enregistré : PDF et mails en cours d’envoi' : 'Bon gardé sur le téléphone : il partira au retour du réseau');
+    fermer(); toast(navigator.onLine ? 'Bon enregistré : PDF et mails en cours d’envoi…' : 'Bon gardé sur le téléphone : il partira au retour du réseau');
   };
   return html`<${Entete} titre="Bon de passage"/>
     <span class="sub">${c.nom} · ${i.numero}</span>
@@ -929,7 +961,7 @@ function FBon({ sh }) {
     <div class="f">Photos avant / après${photos.length ? ' · ' + photos.length + ' envoyée(s)' : ''}
       <div class="btns"><label class="btn sm" style="flex:1">Prendre une photo<input type="file" accept="image/*" capture="environment" hidden disabled=${!!envoiPhoto} onChange=${ajouterPhotos}/></label>
         <label class="btn sm" style="flex:1">Choisir des photos<input type="file" accept="image/*" multiple hidden disabled=${!!envoiPhoto} onChange=${ajouterPhotos}/></label></div>
-      <span class="sub">${envoiPhoto || 'Il faut du réseau pour les photos. Elles apparaîtront dans le PDF.'}</span></div>
+      <span class="sub">${envoiPhoto || 'Envoyées en arrière-plan, même sans réseau. Elles apparaîtront dans le PDF.'}</span></div>
     <label class="switch"><input type="checkbox" checked=${f.termine} onChange=${() => set('termine', !f.termine)}/> Travaux terminés (sinon : un autre passage est prévu)</label>
     <h2 class="sec">Validation du client</h2>
     <div class="seg"><button class=${'chip' + (mode === 'signature' ? ' on' : '')} onClick=${() => setMode('signature')}>Signature sur l'écran</button><button class=${'chip' + (mode === 'mail' ? ' on' : '')} onClick=${() => setMode('mail')}>Client absent : par mail</button></div>
@@ -1158,9 +1190,10 @@ function FDocument({ sh }) {
   const ok = async () => {
     setErr(''); setEnvoi(true);
     try {
-      const lu = fichier ? await lireFichier(fichier) : null;
-      const r = await direct('document.ajouter', Object.assign({ utilisateur: u.id }, f, lu ? { nomFichier: lu.nom, mime: lu.mime, base64: lu.base64 } : {}));
-      if (r && r.ok) { fermer(); toast('Document ajouté'); } else if (r) setErr(r.message);
+      const lu = fichier ? await lireFichier(fichier) : null; const id = uid();
+      enfiler('document.ajouter', Object.assign({ id, utilisateur: u.id }, f, lu ? { nomFichier: lu.nom, mime: lu.mime, base64: lu.base64 } : {}),
+        d => { d.documents = d.documents || []; d.documents.push(Object.assign({ id, utilisateur: u.id, nomFichier: lu ? lu.nom : '', aFichier: !!lu }, f)); });
+      fermer(); toast(lu ? 'Document en cours d’envoi' : 'Document ajouté');
     } catch (e) { setErr(e.message); }
     setEnvoi(false);
   };
@@ -1172,9 +1205,9 @@ function FDocument({ sh }) {
       <div class="btns"><label class="btn sm" style="flex:1">Prendre une photo<input type="file" accept="image/*" capture="environment" hidden onChange=${e => setFichier(e.target.files[0] || null)}/></label>
         <label class="btn sm" style="flex:1">Choisir un fichier<input type="file" accept="image/*,application/pdf" hidden onChange=${e => setFichier(e.target.files[0] || null)}/></label></div>
       ${fichier && html`<span class="sub">${fichier.name} · ${(fichier.size / 1048576).toFixed(1).replace('.', ',')} Mo</span>`}</div>
-    <span class="sub">Il faut du réseau pour envoyer un document. Le fichier va dans le dossier Drive privé du salarié.</span>
+    <span class="sub">L'envoi se fait en arrière-plan. Le fichier va dans le dossier Drive privé du salarié.</span>
     ${err && html`<div class="note" role="alert" style="background:var(--brand-soft);color:var(--brand-text)">${err}</div>`}
-    <button class="btn pri full" disabled=${envoi} onClick=${ok}>${envoi ? 'Envoi…' : 'Ajouter le document'}</button>`;
+    <button class="btn pri full" disabled=${envoi} onClick=${ok}>${envoi ? 'Préparation…' : 'Ajouter le document'}</button>`;
 }
 
 function FVoir({ sh }) {
@@ -1195,7 +1228,7 @@ function FVoir({ sh }) {
     return () => url && URL.revokeObjectURL(url);
   }, [sh.id]);
   return html`<${Entete} titre=${d ? d.type : 'Document'}/>
-    ${etat.chargement && html`<div class="empty">Chargement…</div>`}
+    ${etat.chargement && html`<div class="empty">Téléchargement depuis le Drive…</div>`}
     ${etat.erreur && html`<div class="note" role="alert">${etat.erreur}</div>`}
     ${etat.url && (etat.mime.startsWith('image/') ? html`<img src=${etat.url} alt=${etat.nom} style="width:100%;border-radius:12px"/>` : html`<div class="note">${etat.nom}</div>`)}
     ${etat.url && html`<div class="btns"><a class="btn" style="flex:1;text-decoration:none" href=${etat.url} target="_blank" rel="noopener">Ouvrir</a><a class="btn dark" style="flex:1;text-decoration:none" href=${etat.url} download=${etat.nom}>Télécharger</a></div>`}`;
