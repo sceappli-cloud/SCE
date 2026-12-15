@@ -517,7 +517,7 @@ function Affaire({ id }) {
   return html`<${Retour}/>
     <div style="display:flex;flex-direction:column;gap:6px"><span class="sub">${a.numero || 'Numéro attribué à la synchronisation'} · <button class="back" style="display:inline;padding:0;min-height:0;color:var(--brand-text);text-align:left" onClick=${() => go('client', { id: a.client })}>${c.nom}</button></span><h1 class="ttl">${a.titre}</h1></div>
     <div class="chips" role="group" aria-label="Statut de l'affaire">${Object.entries(ST_AFF).map(([k, v]) => html`<button class=${'chip' + (a.statut === k ? ' on' : '')} aria-pressed=${a.statut === k} onClick=${() => setStatut(k)}>${v[0]}</button>`)}</div>
-    ${a.dossierUrl && html`<a class="btn sm" style="align-self:flex-start;text-decoration:none" href=${a.dossierUrl} target="_blank" rel="noopener">Ouvrir le dossier Drive</a>`}
+    ${a.dossierUrl && html`<div><a class="btn sm" style="display:inline-flex;text-decoration:none;color:var(--ink)" href=${a.dossierUrl} target="_blank" rel="noopener">Ouvrir le dossier Drive</a></div>`}
     <${SectionItv} affaireId=${id}/>
     <div class="tabs">${tabs.map(([k, l]) => html`<button class=${onglet_ === k ? 'on' : ''} onClick=${() => setOnglet(k)}>${l}</button>`)}</div>
     ${onglet_ === 'notes' && html`<${Notes} cible=${id}/>`}

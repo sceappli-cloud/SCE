@@ -169,6 +169,7 @@ pre.csv{background:var(--surface2);border-radius:10px;padding:10px;font-family:v
   .nav svg{width:24px;height:24px}
   .main{padding:32px 40px;align-items:center;zoom:1.12}
   .main>*{width:min(100%,1080px)}
+  .main>.back{align-self:center}
   .home-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
   .htile{min-height:170px;padding:20px}
   .htile.wide{grid-column:auto}
