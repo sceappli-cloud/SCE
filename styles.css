@@ -196,3 +196,9 @@ label.row input[type=checkbox]{width:20px;height:20px;flex-shrink:0}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--pc-jaune:#4A3B0B;--pci-jaune:#FDE68A;--pcd-jaune:#E0B400;--pc-orange:#4A2610;--pci-orange:#FED7AA;--pcd-orange:#EA7A1A;--pc-rouge:#4C1616;--pci-rouge:#FECACA;--pcd-rouge:#DC2626;--pc-rose:#4A1530;--pci-rose:#FBCFE8;--pcd-rose:#DB2777;--pc-violet:#2E1F55;--pci-violet:#DDD6FE;--pcd-violet:#7C3AED;--pc-bleu:#172A4F;--pci-bleu:#BFDBFE;--pcd-bleu:#2563EB;--pc-cyan:#0F3A45;--pci-cyan:#A5F3FC;--pcd-cyan:#0891B2;--pc-vert:#12351F;--pci-vert:#BBF7D0;--pcd-vert:#16A34A;--pc-olive:#263A10;--pci-olive:#D9F99D;--pcd-olive:#65A30D;--pc-brun:#3A2A1C;--pci-brun:#E7D3BE;--pcd-brun:#92603A;--pc-gris:#2E2E31;--pci-gris:#E4E4E7;--pcd-gris:#8A8A8F}}
 :root[data-theme="dark"]{--pc-jaune:#4A3B0B;--pci-jaune:#FDE68A;--pcd-jaune:#E0B400;--pc-orange:#4A2610;--pci-orange:#FED7AA;--pcd-orange:#EA7A1A;--pc-rouge:#4C1616;--pci-rouge:#FECACA;--pcd-rouge:#DC2626;--pc-rose:#4A1530;--pci-rose:#FBCFE8;--pcd-rose:#DB2777;--pc-violet:#2E1F55;--pci-violet:#DDD6FE;--pcd-violet:#7C3AED;--pc-bleu:#172A4F;--pci-bleu:#BFDBFE;--pcd-bleu:#2563EB;--pc-cyan:#0F3A45;--pci-cyan:#A5F3FC;--pcd-cyan:#0891B2;--pc-vert:#12351F;--pci-vert:#BBF7D0;--pcd-vert:#16A34A;--pc-olive:#263A10;--pci-olive:#D9F99D;--pcd-olive:#65A30D;--pc-brun:#3A2A1C;--pci-brun:#E7D3BE;--pcd-brun:#92603A;--pc-gris:#2E2E31;--pci-gris:#E4E4E7;--pcd-gris:#8A8A8F}
 .ev b{font-weight:800}
+
+/* ---------- bouton occupé ---------- */
+.spin{display:inline-block;width:15px;height:15px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;margin-right:8px;vertical-align:-2px;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation-duration:2s}}
+button[aria-busy="true"]{cursor:progress}

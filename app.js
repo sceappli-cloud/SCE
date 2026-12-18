@@ -148,14 +148,29 @@ async function recharger() {
 }
 
 /** Action qui demande le réseau (envoi de fichier, création de compte…). */
-async function direct(action, data) {
-  if (!navigator.onLine) { toast('Il faut du réseau pour cette action.'); return null; }
-  let r;
-  try { r = await appeler(action, data); } catch (e) { toast('Serveur injoignable. Réessayez dans un moment.'); return null; }
-  if (jetonExpire(r)) { reconnecter(); toast('Reconnectez-vous puis recommencez.'); return null; }
-  if (!r.ok) { toast(r.message); return r; }
-  await recharger();
-  return r;
+const appelsEnCours = {};
+/** Appel direct au serveur (il faut du réseau). Un même appel déjà en cours n'est pas relancé. */
+function direct(action, data, options) {
+  const cle = action + '|' + JSON.stringify(data || {});
+  if (appelsEnCours[cle]) return appelsEnCours[cle];
+  const p = (async () => {
+    if (!navigator.onLine) { toast('Il faut du réseau pour cette action.'); return null; }
+    let r;
+    try { r = await appeler(action, data); } catch (e) { toast('Serveur injoignable. Réessayez dans un moment.'); return null; }
+    if (jetonExpire(r)) { reconnecter(); toast('Reconnectez-vous puis recommencez.'); return null; }
+    if (!r.ok) { toast(r.message); return r; }
+    if (!(options && options.sansRecharger)) await recharger();
+    return r;
+  })();
+  appelsEnCours[cle] = p;
+  p.finally(() => { delete appelsEnCours[cle]; });
+  return p;
+}
+/** Bouton qui attend le serveur : grisé, petit rond qui tourne, un second appui ne relance rien. */
+function BoutonAttente({ onClick, children, texte = 'Préparation…', ...props }) {
+  const [occupe, setOccupe] = useState(false);
+  const clic = async e => { if (occupe) return; setOccupe(true); try { await onClick(e); } finally { setOccupe(false); } };
+  return html`<button ...${props} disabled=${occupe || props.disabled} aria-busy=${occupe} onClick=${clic}>${occupe ? html`<span class="spin" aria-hidden="true"></span>${texte}` : children}</button>`;
 }
 
 /* ---------- envois en arrière-plan (fichiers, Drive, agenda, mails) ---------- */
@@ -1348,6 +1363,7 @@ function Heures() {
   const total = lignes.reduce((s, l) => s + nombre(l.heures), 0);
   const parAct = {}; lignes.forEach(l => { parAct[l.activite] = (parAct[l.activite] || 0) + nombre(l.heures); });
   const decouchers = journees.filter(j => oui(j.decoucher)).length;
+  const paniers = journees.filter(j => oui(j.panier)).length, restos = journees.filter(j => oui(j.restaurant)).length;
   const valide = journees.length > 0 && journees.every(j => oui(j.valide));
   const ancien = m < moisIso(new Date(Date.now() - 62 * 864e5));
   useEffect(() => {
@@ -1356,7 +1372,7 @@ function Heures() {
     appeler('pointage.lire', { mois: m }).then(r => { if (r && r.ok) { const garder = x => !String(x.date).startsWith(m); S.data.pointage = [...liste('pointage').filter(garder), ...r.pointage]; S.data.journees = [...liste('journees').filter(garder), ...r.journees]; } setCharge(''); rerender(); }).catch(() => setCharge('Pas de réseau.'));
   }, [m]);
   const exporter = async () => {
-    const r = await direct('pointage.export', { mois: m });
+    const r = await direct('pointage.export', { mois: m }, { sansRecharger: true });
     if (!r || !r.ok) return;
     [[r.detail, r.nomDetail], [r.recap, r.nomRecap]].forEach(([txt, nom]) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/csv;charset=utf-8' })); a.download = nom; document.body.appendChild(a); a.click(); a.remove(); });
     toast('2 fichiers CSV téléchargés');
@@ -1370,16 +1386,27 @@ function Heures() {
     <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:6px">
       <div style="display:flex;justify-content:space-between;align-items:baseline"><span class="sub">Total du mois${qui !== moi().id ? ' · ' + nomU(qui) : ''}</span><b style="font-size:22px;font-variant-numeric:tabular-nums">${heuresTxt(total)} h</b></div>
       ${Object.keys(parAct).sort().map(a => html`<div style="display:flex;justify-content:space-between" class="sub"><span>${a}</span><span style="font-variant-numeric:tabular-nums">${heuresTxt(parAct[a])} h</span></div>`)}
+      <div style="display:flex;justify-content:space-between" class="sub"><span>Paniers</span><span>${paniers}</span></div>
+      <div style="display:flex;justify-content:space-between" class="sub"><span>Restaurants</span><span>${restos}</span></div>
       <div style="display:flex;justify-content:space-between" class="sub"><span>Découchers</span><span>${decouchers}</span></div>
       ${valide ? Pill(['Mois validé', 'p-green']) : Pill(['Mois pas encore validé', 'p-gray'])}</div>
     ${admin && html`<div class="btns">${valide ? html`<button class="btn" style="flex:1" onClick=${() => valider(false)}>Rouvrir le mois</button>` : html`<button class="btn dark" style="flex:1" onClick=${() => valider(true)}>Valider le mois de ${(utilisateur(qui) || {}).prenom}</button>`}
-      <button class="btn" style="flex:1" onClick=${exporter}>Exporter le mois (CSV paie)</button></div>
-      <span class="sub">L'export contient tous les salariés : un fichier détaillé jour par jour et un fichier de totaux.</span>`}
+      <${BoutonAttente} class="btn" style="flex:1" onClick=${exporter}>Exporter le mois (CSV)<//></div>
+      <div class="btns"><${BoutonAttente} class="btn" style="flex:1" texte="Mise à jour…" onClick=${() => ouvrirFeuille(m, 'url')}>Feuilles de paie<//>
+        <${BoutonAttente} class="btn" style="flex:1" texte="Mise à jour…" onClick=${() => ouvrirFeuille(m, 'urlReleve')}>Relevé d'heures<//></div>
+      <span class="sub">Tous les salariés. À chaque validation, le Drive (Paie (privé) › année) se met à jour tout seul : feuilles de paie du mois (détail et total), cumul « Paie – totaux » (un onglet par année) et « Relevé heures » de l'année (un onglet par mois, une fiche par salarié).</span>`}
     <div class="list">${jours.map(j => { const l = lignes.filter(x => x.date === j); const jr = journees.find(x => x.date === j) || {}; const t = l.reduce((s, x) => s + nombre(x.heures), 0); const d = fromIso(j);
       return html`<button class="row" onClick=${() => ouvrir('jourHeures', { date: j, qui })}><span class="grow"><span class="t">${Maj(JOURS_L[d.getDay()])} ${d.getDate()} ${MOIS[d.getMonth()]}</span>
         <span class="sub">${l.length ? l.map(x => x.activite + ' ' + heuresTxt(nombre(x.heures)) + ' h').join(' · ') : (d.getDay() === 0 || d.getDay() === 6 ? 'Week-end' : 'À saisir')}</span>
-        <span style="display:flex;gap:6px;flex-wrap:wrap">${oui(jr.decoucher) && Pill(['Découcher', 'p-violet'])}${oui(jr.valide) && Pill(['Validé', 'p-green'])}${etatEnvoi(qui + '|' + j, 'pointage.enregistrer') && html`<${MarqueEnvoi} etat=${etatEnvoi(qui + '|' + j, 'pointage.enregistrer')}/>`}</span></span>
+        <span style="display:flex;gap:6px;flex-wrap:wrap">${oui(jr.panier) && Pill(['Panier', 'p-gray'])}${oui(jr.restaurant) && Pill(['Restaurant', 'p-amber'])}${oui(jr.decoucher) && Pill(['Découcher', 'p-violet'])}${oui(jr.valide) && Pill(['Validé', 'p-green'])}${etatEnvoi(qui + '|' + j, 'pointage.enregistrer') && html`<${MarqueEnvoi} etat=${etatEnvoi(qui + '|' + j, 'pointage.enregistrer')}/>`}</span></span>
         <b style="font-variant-numeric:tabular-nums">${t ? heuresTxt(t) + ' h' : ''}</b>${I.chev}</button>`; })}</div>`;
+}
+
+/** Met à jour les Google Sheets de paie du mois et ouvre celui demandé dans un nouvel onglet. */
+async function ouvrirFeuille(mois, quoi) {
+  const w = window.open('', '_blank');
+  const r = await direct('pointage.feuille', { mois }, { sansRecharger: true });
+  if (r && r.ok && r[quoi]) { if (w) w.location = r[quoi]; else location.href = r[quoi]; } else if (w) w.close();
 }
 
 function FJourHeures({ sh }) {
@@ -1389,16 +1416,18 @@ function FJourHeures({ sh }) {
   const bloque = oui(jr.valide) && !admin;
   const [lignes, setLignes] = useState(existantes.length ? existantes.map(l => ({ activite: l.activite, chantier: l.chantier || '', heures: String(l.heures).replace('.', ','), commentaire: l.commentaire || '' })) : [{ activite: R.activites[0], chantier: '', heures: '', commentaire: '' }]);
   const [decoucher, setDecoucher] = useState(oui(jr.decoucher));
+  const [panier, setPanier] = useState(oui(jr.panier)); const [resto, setResto] = useState(oui(jr.restaurant));
   const chantiers = liste('interventions').filter(i => joursDe(i).includes(sh.date) && equipe(i).includes(sh.qui)).map(i => ({ id: i.id, nom: chantierNom(i.id) }));
   const autres = liste('interventions').filter(i => !['facturee', 'devis_refuse'].includes(i.statut) && !chantiers.some(c => c.id === i.id)).map(i => ({ id: i.id, nom: chantierNom(i.id) })).sort((x, y) => x.nom.localeCompare(y.nom));
   const setL = (n, k, v) => setLignes(ls => ls.map((l, j) => j === n ? Object.assign({}, l, { [k]: v }) : l));
   const total = lignes.reduce((s, l) => s + nombre(l.heures), 0);
   const estChantier = a => /chantier|intervention/i.test(a);
   const ok = () => {
-    const data = { id: sh.qui + '|' + sh.date, utilisateur: sh.qui, date: sh.date, decoucher, lignes: lignes.map(l => Object.assign({}, l, { heures: nombre(l.heures), chantier: estChantier(l.activite) ? l.chantier : '' })) };
+    const data = { id: sh.qui + '|' + sh.date, utilisateur: sh.qui, date: sh.date, decoucher, panier, restaurant: resto, lignes: lignes.map(l => Object.assign({}, l, { heures: nombre(l.heures), chantier: estChantier(l.activite) ? l.chantier : '' })) };
     enfiler('pointage.enregistrer', data, d => {
       d.pointage = (d.pointage || []).filter(l => !(l.utilisateur === sh.qui && l.date === sh.date)).concat(data.lignes.filter(l => l.heures > 0 || l.commentaire).map((l, n) => Object.assign({ id: data.id + '|' + n, utilisateur: sh.qui, date: sh.date }, l, { heures: String(l.heures) })));
-      d.journees = d.journees || []; const x = d.journees.find(j => j.id === data.id); if (x) x.decoucher = decoucher ? 'oui' : 'non'; else d.journees.push({ id: data.id, utilisateur: sh.qui, date: sh.date, decoucher: decoucher ? 'oui' : 'non', valide: 'non' });
+      d.journees = d.journees || []; const ch = { decoucher: decoucher ? 'oui' : 'non', panier: panier ? 'oui' : 'non', restaurant: resto ? 'oui' : 'non' };
+      const x = d.journees.find(j => j.id === data.id); if (x) Object.assign(x, ch); else d.journees.push(Object.assign({ id: data.id, utilisateur: sh.qui, date: sh.date, valide: 'non' }, ch));
     });
     fermer(); toast('Heures enregistrées : ' + heuresTxt(total) + ' h');
   };
@@ -1416,7 +1445,10 @@ function FJourHeures({ sh }) {
           <optgroup label="Autres chantiers">${autres.map(c => html`<option value=${c.id} selected=${l.chantier === c.id}>${c.nom}</option>`)}</optgroup></select></label>`}
       <input class="in" aria-label="Commentaire" placeholder="Commentaire (facultatif)" disabled=${bloque} value=${l.commentaire} onInput=${e => setL(n, 'commentaire', e.target.value)}/></div>`)}
     ${!bloque && html`<button class="btn" onClick=${() => setLignes([...lignes, { activite: R.activites[1] || R.activites[0], chantier: '', heures: '', commentaire: '' }])}>+ Ajouter une ligne</button>`}
-    <label class="switch"><input type="checkbox" disabled=${bloque} checked=${decoucher} onChange=${() => setDecoucher(!decoucher)}/> Découcher</label>
+    <div style="display:flex;gap:18px;flex-wrap:wrap">
+      <label class="switch"><input type="checkbox" disabled=${bloque} checked=${panier} onChange=${() => setPanier(!panier)}/> Panier</label>
+      <label class="switch"><input type="checkbox" disabled=${bloque} checked=${resto} onChange=${() => setResto(!resto)}/> Restaurant</label>
+      <label class="switch"><input type="checkbox" disabled=${bloque} checked=${decoucher} onChange=${() => setDecoucher(!decoucher)}/> Découcher</label></div>
     <div style="display:flex;justify-content:space-between;align-items:baseline"><span class="sub">Total de la journée</span><b style="font-size:18px">${heuresTxt(total)} h</b></div>
     ${!bloque && html`<button class="btn pri full" onClick=${ok}>Enregistrer la journée</button>`}`;
 }
@@ -1518,7 +1550,7 @@ const Entete = ({ titre }) => html`<div class="hd"><h2 class="sec" style="font-s
 
 function FConfirmer({ sh }) {
   return html`<${Entete} titre="Confirmer"/><p style="margin:0;line-height:1.5">${sh.texte}</p>
-    <div class="btns"><button class="btn" style="flex:1" onClick=${fermer}>Annuler</button><button class="btn pri" style="flex:1" onClick=${() => { fermer(); sh.ok(); }}>Confirmer</button></div>`;
+    <div class="btns"><button class="btn" style="flex:1" onClick=${fermer}>Annuler</button><${BoutonAttente} class="btn pri" style="flex:1" texte="En cours…" onClick=${async () => { const r = sh.ok(); if (r && r.then) await r; if (S.sheet && S.sheet.kind === 'confirmer') fermer(); }}>Confirmer<//></div>`;
 }
 
 function FPlus() {
