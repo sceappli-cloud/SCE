@@ -210,17 +210,21 @@ function preparerGoogle() {
     document.head.appendChild(s);
   }));
 }
-function surJeton(rep) {
+async function surJeton(rep) {
   const p = decoderJeton(rep.credential);
   const email = String(p.email || '').toLowerCase();
-  if (S.session && S.session.email !== email) { S.data = null; S.outbox = []; }
+  if (S.session && S.session.email !== email) { S.data = null; S.outbox = []; S.echecs = []; }
   S.session = { email, token: rep.credential, exp: p.exp * 1000, nom: p.name || email };
+  // Clé de connexion de l'appli, valable 30 jours (sinon on garde le jeton Google, valable 1 heure)
+  try { const r = await appeler('session.ouvrir', { appareil: navigator.userAgent.slice(0, 120) }); if (r && r.ok && r.session) Object.assign(S.session, { token: r.session, exp: r.exp }); } catch (e) { /* hors connexion */ }
   S.reconnexion = false; S.erreurConnexion = '';
+  if (S.sheet && S.sheet.kind === 'reconnexion') S.sheet = null;
   sauver(); demarrer();
 }
-async function reconnecter() {
-  S.reconnexion = true; rerender();
-  if (await preparerGoogle()) google.accounts.id.prompt();
+/** Connexion expirée : bandeau « Se reconnecter » ; la fenêtre s'ouvre tout de suite seulement si aucune saisie n'est en cours. */
+function reconnecter(ouvrirFenetre) {
+  S.reconnexion = true;
+  if (ouvrirFenetre || !S.sheet) ouvrir('reconnexion', {}); else rerender();
 }
 function connexionDemo(email) { S.session = { email, token: 'demo', exp: Date.now() + 864e5, nom: email }; demarrer(); }
 async function deconnecter(garderMessage) {
@@ -269,6 +273,8 @@ const I = {
   bell: html`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/></svg>`,
   cal: html`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>`,
   hard: html`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18h18M5 18v-2a7 7 0 0 1 14 0v2M10 9V5h4v4"/></svg>`,
+  box: html`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8 12 3 3 8v8l9 5 9-5V8z"/><path d="m3 8 9 5 9-5M12 13v8"/></svg>`,
+  clock: html`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`,
   car: html`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 13l2-5.5A2 2 0 0 1 6.9 6h10.2a2 2 0 0 1 1.9 1.5L21 13v4a1 1 0 0 1-1 1h-1.5M3 13v4a1 1 0 0 0 1 1h1.5M3 13h18"/><circle cx="7.5" cy="17.5" r="1.8"/><circle cx="16.5" cy="17.5" r="1.8"/></svg>`,
   mic: html`<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>`,
   plus: html`<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>`,
@@ -308,7 +314,7 @@ function alertes() {
   const out = [];
   (S.data.documents || []).filter(docAlerte).forEach(d => out.push({ grp: 'Documents à renouveler', t: nomU(d.utilisateur) + ' · ' + d.type, sub: d.detail, pill: docEtat(d), go: () => go('profil', { id: d.utilisateur }) }));
   (S.data.demandesVehicule || []).filter(x => x.statut !== 'fait').forEach(x => { const v = (S.data.vehicules || []).find(y => y.id === x.vehicule) || {}; out.push({ grp: 'Véhicules', t: (v.immat || '') + ' · ' + x.type, sub: [x.km && x.km + ' km', x.description].filter(Boolean).join(' · '), pill: x.statut === 'rdv' ? ['RDV le ' + quand(x.rdvDate), 'p-blue'] : ['À traiter', x.type === 'Problème signalé' ? 'p-red' : 'p-gray'], go: () => go('vehicules') }); });
-  (S.data.taches || []).filter(t => t.type === 'commande' && !oui(t.fait)).forEach(t => { const a = affaire(t.affaire) || {}; out.push({ grp: 'À commander · ' + (t.fournisseur || 'sans fournisseur'), t: t.texte + (t.quantite ? ' × ' + t.quantite : ''), sub: (t.reference ? 'Réf. ' + t.reference + ' · ' : '') + (a.titre || '') + ' · ' + ((client(a.client) || {}).nom || ''), pill: ['À commander', 'p-amber'], go: () => go('affaire', { id: t.affaire }) }); });
+  (S.data.taches || []).filter(t => t.type === 'commande' && statutMat(t) === 'demande').forEach(t => out.push({ grp: 'Matériel à commander · ' + (t.fournisseur || 'sans fournisseur'), t: t.texte + (t.quantite ? ' × ' + t.quantite : ''), sub: (t.reference ? 'Réf. ' + t.reference + ' · ' : '') + chantierNom(t.affaire) + (t.dateSouhaitee ? ' · souhaité le ' + quand(t.dateSouhaitee) : ''), pill: ['Demandé par ' + t.creePar, 'p-amber'], go: () => go('materiel') }));
   const itv = liste('interventions');
   itv.filter(i => i.statut === 'aplanifier').forEach(i => out.push({ grp: 'À planifier', t: nomClient(i.client), sub: String(i.description).slice(0, 80), pill: i.urgence === 'urgente' ? ['Urgent', 'p-red'] : estVisite(i) ? ['Visite pour devis', 'p-violet'] : ['À planifier', 'p-amber'], go: () => go('intervention', { id: i.id }) }));
   itv.filter(i => i.statut === 'devis_afaire').forEach(i => out.push({ grp: 'Devis à faire', t: nomClient(i.client), sub: String(i.description).slice(0, 80), pill: ['Devis à faire', 'p-amber'], go: () => go('intervention', { id: i.id }) }));
@@ -325,6 +331,9 @@ function Accueil() {
   const rdvAuj = rdvDuJour(iso(new Date()), m.id).length;
   const dems = S.data.demandesVehicule || [];
   const vehAttente = admin ? dems.filter(x => x.statut === 'demande').length : 0;
+  const matAttente = admin ? (S.data.taches || []).filter(t => t.type === 'commande' && statutMat(t) === 'demande').length : 0;
+  const mesMat = (S.data.taches || []).filter(t => t.type === 'commande' && t.creePar === m.id && statutMat(t) !== 'livre').length;
+  const hAuj = (S.data.pointage || []).filter(l => l.utilisateur === m.id && l.date === iso(new Date())).reduce((s, l) => s + nombre(l.heures), 0);
   const monRdv = dems.filter(x => x.statut === 'rdv' && x.rdvQui === m.id && x.rdvDate >= iso(new Date())).sort((a, b) => a.rdvDate.localeCompare(b.rdvDate))[0];
   return html`
     <div style="display:flex;flex-direction:column;gap:2px">
@@ -337,6 +346,8 @@ function Accueil() {
       <button class="htile" onClick=${() => onglet('planning')}><span class="ic">${I.cal}</span><b>Calendrier</b><small>${rdvAuj ? rdvAuj + ' rendez-vous aujourd’hui' : 'Rien pour vous aujourd’hui'}</small></button>
       <button class="htile" onClick=${() => onglet('chantiers')}><span class="ic">${I.hard}</span><b>Chantiers</b><small>Affaires, suivi de chantier, clients</small></button>
       ${admin && html`<button class="htile al" onClick=${() => go('alertes')}>${al > 0 && html`<span class="badge">${al}</span>`}<span class="ic">${I.bell}</span><b>Alertes</b><small>${al ? al + ' à traiter' : 'Rien à traiter'}</small></button>`}
+      <button class="htile" onClick=${() => go('materiel')}>${matAttente > 0 && html`<span class="badge">${matAttente}</span>`}<span class="ic">${I.box}</span><b>Matériel</b><small>${admin ? (matAttente ? matAttente + ' à commander' : 'Rien à commander') : (mesMat ? mesMat + ' demande(s) en cours' : 'Demander du matériel')}</small></button>
+      <button class="htile" onClick=${() => go('heures')}><span class="ic">${I.clock}</span><b>Heures</b><small>${hAuj ? 'Aujourd’hui : ' + heuresTxt(hAuj) + ' h' : 'Saisir ma journée'}</small></button>
       <button class=${'htile' + (admin ? ' wide' : '')} onClick=${() => go('vehicules')}>${vehAttente > 0 && html`<span class="badge">${vehAttente}</span>`}<span class="ic">${I.car}</span><b>Véhicules</b>
         <small>${monRdv ? 'RDV garage le ' + quand(monRdv.rdvDate) + (monRdv.rdvHeure ? ' à ' + monRdv.rdvHeure.replace(':', 'h') : monRdv.rdvCreneau ? ' · ' + monRdv.rdvCreneau.toLowerCase() : '') : vehAttente ? vehAttente + ' demande(s) en attente' : 'Entretiens, signalements'}</small></button>
     </div>
@@ -450,7 +461,7 @@ function Parametres() {
       <label class="f" for="pa-s">SIRET<input id="pa-s" class="in" value=${p.siret || ''} onChange=${e => enfiler('parametres.enregistrer', { siret: e.target.value.trim() }, d => { d.parametres.siret = e.target.value.trim(); })}/></label>
       <label class="f" for="pa-t">N° de TVA intracommunautaire<input id="pa-t" class="in" value=${p.tva || ''} onChange=${e => enfiler('parametres.enregistrer', { tva: e.target.value.trim() }, d => { d.parametres.tva = e.target.value.trim(); })}/></label>
       <span class="sub">Laissés vides, ils n'apparaissent pas sur les bons.</span></div>
-    <div class="note">Tarifs, forfaits et listes modifiables arriveront avec le lot 5.</div>`;
+    <${ReglagesGestion}/>`;
 }
 
 /* ====================================================================== */
@@ -586,11 +597,11 @@ function Notes({ cible }) {
 }
 
 function Taches({ a }) {
-  const [type, setType] = useState('tache'); const [f, setF] = useState({ texte: '', fournisseur: 'Rexel', reference: '', quantite: '1' });
+  const [type, setType] = useState('tache'); const [f, setF] = useState({ texte: '', fournisseur: reglages().fournisseurs[0] || '', reference: '', quantite: '1' });
   const taches = liste('taches').filter(t => t.affaire === a.id).sort((x, y) => (oui(x.fait) - oui(y.fait)) || String(x.creeLe).localeCompare(String(y.creeLe)));
   const ajouter = () => {
     const id = uid(); const t = { id, affaire: a.id, type, texte: f.texte.trim(), fournisseur: type === 'commande' ? f.fournisseur : '', reference: type === 'commande' ? f.reference.trim() : '', quantite: type === 'commande' ? f.quantite.trim() : '' };
-    enfiler('tache.ajouter', t, d => { d.taches = d.taches || []; d.taches.push(Object.assign({ fait: 'non', creePar: moi().id, creeLe: maintenantLocal() }, t)); });
+    enfiler('tache.ajouter', t, d => { d.taches = d.taches || []; d.taches.push(Object.assign({ fait: 'non', creePar: moi().id, creeLe: maintenantLocal(), statut: type === 'commande' ? 'demande' : '' }, t)); });
     setF(Object.assign({}, f, { texte: '', reference: '', quantite: '1' })); toast(type === 'commande' ? 'Ajouté à commander' : 'Tâche ajoutée');
   };
   const cocher = t => { const fait = !oui(t.fait); enfiler('tache.cocher', { id: t.id, fait }, d => { const x = d.taches.find(y => y.id === t.id); Object.assign(x, fait ? { fait: 'oui', faitPar: moi().id, faitLe: maintenantLocal() } : { fait: 'non', faitPar: '', faitLe: '' }); }); };
@@ -599,16 +610,17 @@ function Taches({ a }) {
       <div class="seg"><button class=${'chip' + (type === 'tache' ? ' on' : '')} onClick=${() => setType('tache')}>À faire</button><button class=${'chip' + (type === 'commande' ? ' on' : '')} onClick=${() => setType('commande')}>À commander</button></div>
       <input class="in" aria-label=${type === 'commande' ? 'Description du matériel' : 'Tâche'} placeholder=${type === 'commande' ? 'Description du matériel' : 'Ex. : Tirer la ligne du convoyeur'} value=${f.texte} onInput=${e => setF(Object.assign({}, f, { texte: e.target.value }))}/>
       ${type === 'commande' && html`<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px">
-        <select class="in" aria-label="Fournisseur" value=${f.fournisseur} onChange=${e => setF(Object.assign({}, f, { fournisseur: e.target.value }))}>${FOURNISSEURS.map(x => html`<option value=${x} selected=${f.fournisseur === x}>${x}</option>`)}</select>
+        <select class="in" aria-label="Fournisseur" value=${f.fournisseur} onChange=${e => setF(Object.assign({}, f, { fournisseur: e.target.value }))}>${reglages().fournisseurs.map(x => html`<option value=${x} selected=${f.fournisseur === x}>${x}</option>`)}</select>
         <input class="in" aria-label="Référence" placeholder="Réf." value=${f.reference} onInput=${e => setF(Object.assign({}, f, { reference: e.target.value }))}/>
         <input class="in" aria-label="Quantité" placeholder="Qté" value=${f.quantite} onInput=${e => setF(Object.assign({}, f, { quantite: e.target.value }))}/></div>`}
       <button class="btn dark" disabled=${!f.texte.trim()} onClick=${ajouter}>Ajouter la ligne</button></div>
     <div class="list">${taches.length ? taches.map(t => html`<div class="row" style="cursor:default;align-items:flex-start">
-      <button class="check" aria-label=${(oui(t.fait) ? 'Décocher : ' : 'Cocher : ') + t.texte} onClick=${() => cocher(t)}><span class=${'box' + (oui(t.fait) ? ' on' : '')}>${oui(t.fait) && I.ok}</span></button>
-      <span class="grow"><span class=${'pill ' + (t.type === 'commande' ? 'p-amber' : 'p-blue')}>${t.type === 'commande' ? 'À commander' : 'À faire'}</span>
+      ${t.type !== 'commande' && html`<button class="check" aria-label=${(oui(t.fait) ? 'Décocher : ' : 'Cocher : ') + t.texte} onClick=${() => cocher(t)}><span class=${'box' + (oui(t.fait) ? ' on' : '')}>${oui(t.fait) && I.ok}</span></button>`}
+      <span class="grow">${t.type === 'commande' ? Pill(ST_MAT[statutMat(t)]) : html`<span class="pill p-blue">À faire</span>`}
         <span class=${'t ' + (oui(t.fait) ? 'done-t' : '')}>${t.texte}</span>
         ${t.type === 'commande' && html`<div class="mini"><span>Fournisseur<b>${t.fournisseur || '—'}</b></span><span>Réf.<b>${t.reference || '—'}</b></span><span>Qté<b>${t.quantite || '—'}</b></span></div>`}
-        ${oui(t.fait) && html`<span style="font-size:12.5px;color:var(--st-green);font-weight:600">Fait par ${t.faitPar} le ${quand(t.faitLe)}</span>`}</span>
+        ${oui(t.fait) && t.type !== 'commande' && html`<span style="font-size:12.5px;color:var(--st-green);font-weight:600">Fait par ${t.faitPar} le ${quand(t.faitLe)}</span>`}
+        ${t.type === 'commande' && html`<button class="btn sm" style="align-self:flex-start" onClick=${() => go('materiel')}>Suivre dans Matériel</button>`}</span>
       ${(t.creePar === moi().id || estAdmin()) && html`<button class="x" style="width:36px;height:36px;font-size:15px" aria-label=${'Supprimer ' + t.texte} onClick=${() => suppr(t)}>×</button>`}</div>`)
       : html`<div class="empty">Rien à faire ni à commander.</div>`}</div>`;
 }
@@ -921,6 +933,7 @@ function Intervention({ id }) {
     </dl>${moiTech && html`<button class="btn sm" style="margin-top:10px" onClick=${() => ouvrir('modifint', { id })}>Modifier</button>`}</div>
     ${actions.length > 0 && html`<div style="display:flex;flex-direction:column;gap:8px">${actions}</div>`}
     ${!visite && !moiTech && html`<div class="note">Seuls les techniciens de l'intervention et les administrateurs font les bons.</div>`}
+    ${!visite && admin && ['encours', 'terminee', 'afacturer', 'facturee'].includes(i.statut) && html`<${RecapFacturation} i=${i}/>`}
     <div class="tabs">${tabs.map(([k, l]) => html`<button class=${ongEff === k ? 'on' : ''} onClick=${() => setOng(k)}>${l}</button>`)}</div>
     ${ongEff === 'bons' && br && html`<div class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;border-color:var(--st-amber)">
         <b>Bon en cours · ${lignesDe(br).length} ligne(s) de temps · ${heuresTxt(lignesDe(br).reduce((t, l) => t + heuresLigne(l), 0))} h</b>
@@ -1063,7 +1076,8 @@ function FBon({ sh }) {
         <label class="f" for=${'bl-a' + n}>Arrivée<input id=${'bl-a' + n} class="in" type="time" value=${l.arrivee} onInput=${e => setL(n, 'arrivee', e.target.value)}/></label>
         <label class="f" for=${'bl-p' + n}>Départ<input id=${'bl-p' + n} class="in" type="time" value=${l.depart} onInput=${e => setL(n, 'depart', e.target.value)}/></label>
         <label class="f" for=${'bl-z' + n}>Pause (min)<input id=${'bl-z' + n} class="in" inputmode="numeric" value=${l.pause || ''} placeholder="0" onInput=${e => setL(n, 'pause', e.target.value.replace(/\D/g, ''))}/></label>
-        <b style="padding-bottom:12px;white-space:nowrap">${heuresTxt(heuresLigne(l))} h</b></div></div>`)}
+        <b style="padding-bottom:12px;white-space:nowrap">${heuresTxt(heuresLigne(l))} h</b></div>
+      <label class="f" for=${'bl-k' + n} style="max-width:180px">Km aller-retour (facturés)<input id=${'bl-k' + n} class="in" inputmode="decimal" placeholder="0" value=${l.km || ''} onInput=${e => setL(n, 'km', e.target.value)}/></label></div>`)}
     <button class="btn" onClick=${() => setLignes([...lignes, { date: iso(new Date()), tech: moi().id, arrivee: '', depart: '', pause: 0 }])}>+ Ajouter une ligne (autre jour ou autre intervenant)</button>
 
     <label class="f" for="bn-t">Description de l'intervention<textarea id="bn-t" class="in" placeholder="Travaux réalisés, constat, pièces remplacées…" value=${f.travaux} onInput=${e => set('travaux', e.target.value)}></textarea></label>
@@ -1118,7 +1132,7 @@ function CalSelection({ sel, setSel, charge }) {
     <div style="display:flex;align-items:center;justify-content:space-between"><button class="btn sm" aria-label="Mois précédent" onClick=${() => setMois(new Date(mois.getFullYear(), mois.getMonth() - 1, 1))}>${I.left}</button>
       <b>${Maj(MOIS[mois.getMonth()])} ${mois.getFullYear()}</b><button class="btn sm" aria-label="Mois suivant" style="transform:scaleX(-1)" onClick=${() => setMois(new Date(mois.getFullYear(), mois.getMonth() + 1, 1))}>${I.left}</button></div>
     <div class="month">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map(x => html`<span class="sub" style="text-align:center;font-weight:700;border:none;background:none;min-height:0">${x}</span>`)}
-      ${cases.map(d => { const j = iso(d), n = charge(j); return html`<button class=${(j === iso(aujourdhui()) ? 'today ' : '') + (d.getMonth() !== mois.getMonth() ? 'out ' : '') + (sel.includes(j) ? 'sel' : '')} aria-pressed=${sel.includes(j)} aria-label=${jourCourt(j)} onClick=${() => toucher(j)}>${d.getDate()}${n ? html`<i>${n} RDV</i>` : ''}</button>`; })}</div>
+      ${cases.map(d => { const j = iso(d), l = charge(j), techs = [...new Set(l.flatMap(x => x.techs || []))].filter(Boolean); return html`<button class=${(j === iso(aujourdhui()) ? 'today ' : '') + (d.getMonth() !== mois.getMonth() ? 'out ' : '') + (sel.includes(j) ? 'sel' : '')} aria-pressed=${sel.includes(j)} aria-label=${jourCourt(j) + (l.length ? ', ' + l.length + ' rendez-vous' : '')} onClick=${() => toucher(j)}>${d.getDate()}${techs.length > 0 && html`<span style="display:flex;gap:3px;flex-wrap:wrap;margin-top:4px">${techs.map(t => html`<${Pastille} id=${t}/>`)}</span>`}</button>`; })}</div>
     <span class="sub">Un jour touché = ce jour. Un 2ᵉ jour = tous les jours ouvrés entre les deux. Toucher un jour choisi le retire, toucher un autre jour l'ajoute seul.</span>
     ${sel.length > 0 && html`<span class="sub" style="color:var(--ink)"><b>${sel.length} jour${sel.length > 1 ? 's' : ''} :</b> ${sel.map(jourCourt).join(', ')}</span>`}</div>`;
 }
@@ -1128,7 +1142,10 @@ function FPlanifier({ sh }) {
   const [sel, setSel] = useState(joursDe(i)); const [cr, setCr] = useState(i.creneau || 'Matin');
   const [t1, setT1] = useState(i.tech1 || ''); const [t2, setT2] = useState(i.tech2 || ''); const [envoi, setEnvoi] = useState(false);
   const users = S.data.utilisateurs.filter(u => u.actif);
-  const charge = j => rdvDuJour(j).filter(x => x.cle !== i.id).length;
+  const charge = j => rdvDuJour(j).filter(x => x.cle !== i.id);
+  const prevus = sel.flatMap(j => charge(j).map(x => Object.assign({ j }, x)));
+  const chevauche = (a, b) => a === b || a === 'Journée' || b === 'Journée';
+  const conflits = [t1, t2].filter(Boolean).flatMap(t => prevus.filter(x => (x.techs || []).includes(t) && chevauche(x.creneau, cr)).map(x => (utilisateur(t) || { prenom: t }).prenom + ' est déjà ' + (x.cls === 'veh' ? 'au garage (' + x.nom + ')' : 'chez ' + x.nom) + ' le ' + jourCourt(x.j) + ' · ' + String(x.creneau).toLowerCase()));
   const ok = async () => {
     const data = { id: i.id, jours: sel, creneau: cr, tech1: t1, tech2: t2 !== t1 ? t2 : '' };
     const local = d => { const x = d.interventions.find(y => y.id === i.id); Object.assign(x, { jours: sel.join(','), creneau: cr, tech1: t1, tech2: data.tech2 }); if (x.statut === 'aplanifier') x.statut = 'planifiee'; };
@@ -1142,8 +1159,12 @@ function FPlanifier({ sh }) {
     <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">
       <label class="f" for="pl-1">Technicien<select id="pl-1" class="in" value=${t1} onChange=${e => setT1(e.target.value)}><option value="">Choisir</option>${users.map(u => html`<option value=${u.id} selected=${t1 === u.id}>${u.prenom} ${u.nom}</option>`)}</select></label>
       <label class="f" for="pl-2">2ᵉ technicien<select id="pl-2" class="in" value=${t2} onChange=${e => setT2(e.target.value)}><option value="">Aucun</option>${users.filter(u => u.id !== t1).map(u => html`<option value=${u.id} selected=${t2 === u.id}>${u.prenom} ${u.nom}</option>`)}</select></label></div>
+    ${prevus.length > 0 && html`<div class="f">Déjà prévu ces jours-là<div class="list">${prevus.map(x => html`<div class="row" style="cursor:default;align-items:flex-start;padding:10px 12px">
+        <span style="display:flex;flex-direction:column;gap:3px;padding-top:3px">${(x.techs || []).filter(Boolean).map(t => html`<${Pastille} id=${t}/>`)}</span>
+        <span class="grow"><span class="t">${x.etiquette ? x.etiquette + ' · ' : ''}${x.nom}</span><span class="sub">${jourCourt(x.j)} · ${x.creneau} · ${(x.techs || []).filter(Boolean).map(t => (utilisateur(t) || { prenom: t }).prenom).join(' + ')}</span></span></div>`)}</div></div>`}
+    ${conflits.length > 0 && html`<div class="note" role="alert" style="background:var(--brand-soft);color:var(--brand-text)">${conflits.map(c => html`<div>${c}</div>`)}<div style="margin-top:4px;font-size:12.5px">Vous pouvez quand même planifier.</div></div>`}
     <span class="sub">L'intervention s'ajoute à l'agenda Google de chaque technicien, chaque jour choisi.</span>
-    <button class="btn pri full" disabled=${envoi || !sel.length || !t1} onClick=${ok}>${envoi ? 'Enregistrement…' : 'Planifier'}</button>
+    <button class="btn pri full" disabled=${envoi || !sel.length || !t1} onClick=${ok}>${envoi ? 'Enregistrement…' : conflits.length ? 'Planifier quand même' : 'Planifier'}</button>
     ${joursDe(i).length > 0 && html`<button class="btn full" onClick=${retirer}>Retirer du planning</button>`}`;
 }
 
@@ -1222,10 +1243,275 @@ function SectionItv({ affaireId, clientId }) {
     <div class="list">${l.length ? l.map(i => html`<${LigneItv} i=${i}/>`) : html`<div class="empty">Aucune intervention.</div>`}</div>`;
 }
 
+/* ====================================================================== */
+/* ---------- Lot 5 : matériel, heures, facturation, réglages ---------- */
+const reglages = () => Object.assign({ tauxHoraire: '', prixKm: '', forfaits: [], activites: ['Chantier ou intervention', 'Atelier', 'Dépôt', 'Déplacement', 'Formation', 'Congé'], fournisseurs: FOURNISSEURS, horaires: {} }, (S.data && S.data.reglages) || {});
+const ST_MAT = { demande: ['Demandé', 'p-amber'], commande: ['Commandé', 'p-blue'], livre: ['Livré chantier', 'p-green'] };
+const statutMat = t => t.statut && ST_MAT[t.statut] ? t.statut : (oui(t.fait) ? 'livre' : 'demande');
+const nombre = v => Number(String(v == null ? '' : v).replace(',', '.')) || 0;
+const euros = n => (Math.round(n * 100) / 100).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+/** Nom lisible d'un chantier (affaire ou intervention). */
+function chantierNom(id) {
+  const i = intervention(id); if (i) return nomClient(i.client) + ' · ' + (i.numero || 'intervention') + (i.description ? ' · ' + String(i.description).split('\n')[0].slice(0, 40) : '');
+  const a = affaire(id); return a ? nomClient(a.client) + ' · ' + (a.numero ? a.numero + ' ' : '') + a.titre : '';
+}
+const goChantier = id => intervention(id) ? go('intervention', { id }) : go('affaire', { id });
+/** Chantiers où l'on peut demander du matériel : tous pour un administrateur, sinon ceux où l'on est technicien d'une intervention. */
+function chantiersAutorises() {
+  const itvs = liste('interventions').filter(i => !['facturee', 'devis_refuse'].includes(i.statut));
+  const mesItv = estAdmin() ? itvs : itvs.filter(i => [i.tech1, i.tech2, i.creePar].includes(moi().id));
+  const out = [];
+  const affs = new Set(mesItv.filter(i => i.affaire).map(i => i.affaire));
+  (estAdmin() ? liste('affaires').filter(a => !['terminee', 'refuse'].includes(a.statut)).map(a => a.id) : [...affs]).forEach(id => { if (affaire(id)) out.push({ id, nom: chantierNom(id) }); });
+  mesItv.filter(i => !i.affaire && !estVisite(i)).forEach(i => out.push({ id: i.id, nom: chantierNom(i.id) }));
+  return out.sort((x, y) => x.nom.localeCompare(y.nom));
+}
+
+/* ---------- Matériel ---------- */
+function Materiel() {
+  const admin = estAdmin();
+  const [ong, setOng] = useState(admin ? 'demande' : 'miennes');
+  const [sel, setSel] = useState([]);
+  const toutes = liste('taches').filter(t => t.type === 'commande');
+  const voir = admin ? toutes : toutes.filter(t => t.creePar === moi().id);
+  const parStatut = st => voir.filter(t => statutMat(t) === st);
+  const tabs = admin ? [['demande', 'À commander'], ['commande', 'Commandé'], ['livre', 'Livré']] : [['miennes', 'Mes demandes'], ['livre', 'Livré']];
+  const lignes = ong === 'miennes' ? voir.filter(t => statutMat(t) !== 'livre') : parStatut(ong);
+  const groupes = {}; lignes.forEach(t => { const k = t.fournisseur || 'Sans fournisseur'; (groupes[k] = groupes[k] || []).push(t); });
+  const changer = (ids, statut) => { enfiler('materiel.statut', { ids, statut }, d => d.taches.forEach(t => { if (ids.includes(t.id)) { t.statut = statut; t.fait = statut === 'livre' ? 'oui' : 'non'; } })); setSel([]); };
+  const suivant = { demande: ['commande', 'Marquer commandé'], commande: ['livre', 'Marquer livré chantier'] }[ong];
+  return html`<${Retour}/><h1 class="ttl">Matériel</h1>
+    <button class="big" onClick=${() => ouvrir('materiel', {})}><span class="ic">${I.plus}</span><span style="display:flex;flex-direction:column;gap:3px"><b style="font-size:16.5px">Nouvelle demande de matériel</b><span style="font-size:12.5px;opacity:.9">Pour un chantier ${admin ? '' : 'où vous intervenez'}</span></span></button>
+    <div class="tabs">${tabs.map(([k, l]) => html`<button class=${ong === k ? 'on' : ''} onClick=${() => { setOng(k); setSel([]); }}>${l}${k !== 'miennes' ? ' · ' + parStatut(k).length : ''}</button>`)}</div>
+    ${Object.keys(groupes).sort().map(f => html`<div class="list"><div style="padding:12px 14px 4px;display:flex;justify-content:space-between;align-items:center;gap:8px"><h2 class="sec">${f}</h2>
+        ${admin && suivant && html`<button class="btn sm" onClick=${() => setSel(groupes[f].every(t => sel.includes(t.id)) ? sel.filter(x => !groupes[f].some(t => t.id === x)) : [...new Set([...sel, ...groupes[f].map(t => t.id)])])}>Tout cocher</button>`}</div>
+      ${groupes[f].map(t => html`<div class="row" style="cursor:default;align-items:flex-start">
+        ${admin && suivant && html`<input type="checkbox" style="width:22px;height:22px;margin-top:2px;flex-shrink:0" aria-label=${'Choisir ' + t.texte} checked=${sel.includes(t.id)} onChange=${() => setSel(sel.includes(t.id) ? sel.filter(x => x !== t.id) : [...sel, t.id])}/>`}
+        <span class="grow"><span class="t">${t.texte}${t.quantite ? ' × ' + t.quantite : ''}</span>
+          <span class="sub">${t.reference ? 'Réf. ' + t.reference + ' · ' : ''}<button class="back" style="display:inline;padding:0;min-height:0;color:var(--brand-text);text-align:left" onClick=${() => goChantier(t.affaire)}>${chantierNom(t.affaire) || 'chantier'}</button></span>
+          <span class="sub">Demandé par ${t.creePar} le ${quand(t.creeLe)}${t.dateSouhaitee ? ' · souhaité le ' + quand(t.dateSouhaitee) : ''}</span>
+          ${t.description && html`<span class="sub" style="white-space:pre-wrap">${t.description}</span>`}
+          <span style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">${Pill(ST_MAT[statutMat(t)])}${etatEnvoi(t.id) && html`<${MarqueEnvoi} etat=${etatEnvoi(t.id)}/>`}
+            ${[...fichiersLocaux(t.id, 'materiel'), ...liste('fichiers').filter(x => x.categorie === 'materiel' && x.cible === t.id)].map(x => x._etat ? html`<${MarqueEnvoi} etat=${x._etat} op=${x._op}/>` : html`<button class="btn sm" onClick=${() => ouvrir('voir', { id: x.id, action: 'fichier.lire', titre: x.nom })}>${x.nom}</button>`)}</span></span></div>`)}</div>`)}
+    ${!lignes.length && html`<div class="empty">${ong === 'miennes' ? 'Aucune demande en cours.' : 'Rien ici.'}</div>`}
+    ${admin && sel.length > 0 && suivant && html`<div style="position:sticky;bottom:8px;display:flex;gap:8px"><button class="btn pri full" onClick=${() => changer(sel, suivant[0])}>${suivant[1]} (${sel.length})</button></div>`}
+    ${admin && ong === 'commande' && sel.length === 0 && lignes.length > 0 && html`<span class="sub">Cochez les lignes reçues sur le chantier, puis « Marquer livré chantier ».</span>`}`;
+}
+
+function FMateriel({ sh }) {
+  const chantiers = chantiersAutorises();
+  const R = reglages();
+  const [chantier, setChantier] = useState(sh.chantier || (chantiers.length === 1 ? chantiers[0].id : ''));
+  const [q, setQ] = useState('');
+  const [f, setF] = useState({ texte: '', fournisseur: R.fournisseurs[0] || '', reference: '', quantite: '1', dateSouhaitee: '', description: '' });
+  const [fichiers, setFichiers] = useState([]); const [envoi, setEnvoi] = useState(false);
+  const set = (k, v) => setF(p => Object.assign({}, p, { [k]: v }));
+  const setDesc = fn => setF(p => Object.assign({}, p, { description: typeof fn === 'function' ? fn(p.description) : fn }));
+  const res = chantiers.filter(c => !q || c.nom.toLowerCase().includes(q.toLowerCase())).slice(0, 8);
+  const ok = async () => {
+    const id = uid(); const data = Object.assign({ id, chantier }, f, { texte: f.texte.trim() });
+    enfiler('materiel.ajouter', data, d => { d.taches = d.taches || []; d.taches.push({ id, affaire: chantier, type: 'commande', texte: data.texte, fournisseur: f.fournisseur, reference: f.reference, quantite: f.quantite, description: f.description, dateSouhaitee: f.dateSouhaitee, statut: 'demande', fait: 'non', creePar: moi().id, creeLe: maintenantLocal() }); });
+    if (fichiers.length) { setEnvoi(true); await envoyerFichiers(fichiers, { cible: id, categorie: 'materiel' }); setEnvoi(false); }
+    fermer(); toast('Demande de matériel envoyée aux administrateurs');
+  };
+  return html`<${Entete} titre="Demande de matériel"/>
+    ${chantier ? html`<div class="card" style="padding:12px 14px;display:flex;gap:10px;align-items:center"><span style="flex:1;min-width:0"><span class="sub">Chantier</span><br/><b>${chantierNom(chantier)}</b></span>${!sh.chantier && html`<button class="btn sm" onClick=${() => setChantier('')}>Changer</button>`}</div>`
+      : html`<label class="f" for="mt-q">Chantier${estAdmin() ? '' : ' (où vous êtes intervenu)'}<input id="mt-q" class="in" autocomplete="off" placeholder="Client, numéro…" value=${q} onInput=${e => setQ(e.target.value)}/></label>
+        <div class="list">${res.length ? res.map(c => html`<button class="row" onClick=${() => setChantier(c.id)}><span class="grow"><span class="t">${c.nom}</span></span></button>`) : html`<div class="empty">${chantiers.length ? 'Aucun chantier trouvé.' : 'Aucun chantier : vous devez être technicien d’une intervention.'}</div>`}</div>`}
+    <label class="f" for="mt-t">Matériel<input id="mt-t" class="in" placeholder="Ex. : Sectionneur 63 A 4P" value=${f.texte} onInput=${e => set('texte', e.target.value)}/></label>
+    <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px">
+      <label class="f" for="mt-f">Fournisseur<select id="mt-f" class="in" value=${f.fournisseur} onChange=${e => set('fournisseur', e.target.value)}>${R.fournisseurs.map(x => html`<option value=${x} selected=${f.fournisseur === x}>${x}</option>`)}</select></label>
+      <label class="f" for="mt-r">Référence<input id="mt-r" class="in" value=${f.reference} onInput=${e => set('reference', e.target.value)}/></label>
+      <label class="f" for="mt-n">Quantité<input id="mt-n" class="in" value=${f.quantite} onInput=${e => set('quantite', e.target.value)}/></label></div>
+    <label class="f" for="mt-d">Souhaité pour le (facultatif)<input id="mt-d" class="in" type="date" style="max-width:200px" value=${f.dateSouhaitee} onInput=${e => set('dateSouhaitee', e.target.value)}/></label>
+    <label class="f" for="mt-c">Précisions (facultatif)<textarea id="mt-c" class="in" placeholder="Écrivez ou dictez." value=${f.description} onInput=${e => set('description', e.target.value)}></textarea></label>
+    <${Dicter} set=${setDesc}/>
+    <div class="f">Photos ou documents (facultatif)<div class="btns"><label class="btn sm" style="flex:1">Prendre une photo<input type="file" accept="image/*" capture="environment" hidden onChange=${e => { setFichiers(p => [...p, ...e.target.files]); e.target.value = ''; }}/></label>
+      <label class="btn sm" style="flex:1">Joindre un fichier<input type="file" multiple hidden onChange=${e => { setFichiers(p => [...p, ...e.target.files]); e.target.value = ''; }}/></label></div>
+      ${fichiers.length > 0 && html`<span class="sub">${fichiers.map(x => x.name).join(', ')}</span>`}</div>
+    <button class="btn pri full" disabled=${envoi || !chantier || !f.texte.trim()} onClick=${ok}>${envoi ? 'Préparation des fichiers…' : 'Envoyer la demande'}</button>`;
+}
+
+/* ---------- Heures ---------- */
+const moisIso = d => d.getFullYear() + '-' + pad(d.getMonth() + 1);
+function Heures() {
+  const admin = estAdmin();
+  const [qui, setQui] = useState(moi().id);
+  const [mois, setMois] = useState(() => { const d = aujourdhui(); return new Date(d.getFullYear(), d.getMonth(), 1); });
+  const [charge, setCharge] = useState('');
+  const m = moisIso(mois);
+  const users = S.data.utilisateurs.filter(u => u.actif);
+  const lignes = liste('pointage').filter(l => l.utilisateur === qui && String(l.date).startsWith(m));
+  const journees = liste('journees').filter(j => j.utilisateur === qui && String(j.date).startsWith(m));
+  const nbJours = new Date(mois.getFullYear(), mois.getMonth() + 1, 0).getDate();
+  const jours = Array.from({ length: nbJours }, (_, n) => iso(new Date(mois.getFullYear(), mois.getMonth(), n + 1))).filter(j => j <= iso(aujourdhui()) || lignes.some(l => l.date === j)).reverse();
+  const total = lignes.reduce((s, l) => s + nombre(l.heures), 0);
+  const parAct = {}; lignes.forEach(l => { parAct[l.activite] = (parAct[l.activite] || 0) + nombre(l.heures); });
+  const decouchers = journees.filter(j => oui(j.decoucher)).length;
+  const valide = journees.length > 0 && journees.every(j => oui(j.valide));
+  const ancien = m < moisIso(new Date(Date.now() - 62 * 864e5));
+  useEffect(() => {
+    if (!ancien || DEMO) return;
+    setCharge('Chargement…');
+    appeler('pointage.lire', { mois: m }).then(r => { if (r && r.ok) { const garder = x => !String(x.date).startsWith(m); S.data.pointage = [...liste('pointage').filter(garder), ...r.pointage]; S.data.journees = [...liste('journees').filter(garder), ...r.journees]; } setCharge(''); rerender(); }).catch(() => setCharge('Pas de réseau.'));
+  }, [m]);
+  const exporter = async () => {
+    const r = await direct('pointage.export', { mois: m });
+    if (!r || !r.ok) return;
+    [[r.detail, r.nomDetail], [r.recap, r.nomRecap]].forEach(([txt, nom]) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/csv;charset=utf-8' })); a.download = nom; document.body.appendChild(a); a.click(); a.remove(); });
+    toast('2 fichiers CSV téléchargés');
+  };
+  const valider = v => enfiler('pointage.valider', { mois: m, utilisateur: qui, valide: v }, d => { d.journees = d.journees || []; jours.forEach(j => { const id = qui + '|' + j; let x = d.journees.find(y => y.id === id); if (!x && lignes.some(l => l.date === j)) { x = { id, utilisateur: qui, date: j, decoucher: 'non' }; d.journees.push(x); } if (x) x.valide = v ? 'oui' : 'non'; }); });
+  return html`<${Retour}/><h1 class="ttl">Heures</h1>
+    ${admin && html`<div class="chips">${users.map(u => html`<button class=${'chip' + (qui === u.id ? ' on' : '')} style="display:inline-flex;gap:6px;align-items:center" onClick=${() => setQui(u.id)}><${Pastille} id=${u.id}/>${u.prenom}</button>`)}</div>`}
+    <div style="display:flex;align-items:center;justify-content:space-between"><button class="btn sm" aria-label="Mois précédent" onClick=${() => setMois(new Date(mois.getFullYear(), mois.getMonth() - 1, 1))}>${I.left}</button>
+      <b>${Maj(MOIS[mois.getMonth()])} ${mois.getFullYear()}</b><button class="btn sm" aria-label="Mois suivant" style="transform:scaleX(-1)" onClick=${() => setMois(new Date(mois.getFullYear(), mois.getMonth() + 1, 1))}>${I.left}</button></div>
+    ${charge && html`<div class="note">${charge}</div>`}
+    <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:6px">
+      <div style="display:flex;justify-content:space-between;align-items:baseline"><span class="sub">Total du mois${qui !== moi().id ? ' · ' + nomU(qui) : ''}</span><b style="font-size:22px;font-variant-numeric:tabular-nums">${heuresTxt(total)} h</b></div>
+      ${Object.keys(parAct).sort().map(a => html`<div style="display:flex;justify-content:space-between" class="sub"><span>${a}</span><span style="font-variant-numeric:tabular-nums">${heuresTxt(parAct[a])} h</span></div>`)}
+      <div style="display:flex;justify-content:space-between" class="sub"><span>Découchers</span><span>${decouchers}</span></div>
+      ${valide ? Pill(['Mois validé', 'p-green']) : Pill(['Mois pas encore validé', 'p-gray'])}</div>
+    ${admin && html`<div class="btns">${valide ? html`<button class="btn" style="flex:1" onClick=${() => valider(false)}>Rouvrir le mois</button>` : html`<button class="btn dark" style="flex:1" onClick=${() => valider(true)}>Valider le mois de ${(utilisateur(qui) || {}).prenom}</button>`}
+      <button class="btn" style="flex:1" onClick=${exporter}>Exporter le mois (CSV paie)</button></div>
+      <span class="sub">L'export contient tous les salariés : un fichier détaillé jour par jour et un fichier de totaux.</span>`}
+    <div class="list">${jours.map(j => { const l = lignes.filter(x => x.date === j); const jr = journees.find(x => x.date === j) || {}; const t = l.reduce((s, x) => s + nombre(x.heures), 0); const d = fromIso(j);
+      return html`<button class="row" onClick=${() => ouvrir('jourHeures', { date: j, qui })}><span class="grow"><span class="t">${Maj(JOURS_L[d.getDay()])} ${d.getDate()} ${MOIS[d.getMonth()]}</span>
+        <span class="sub">${l.length ? l.map(x => x.activite + ' ' + heuresTxt(nombre(x.heures)) + ' h').join(' · ') : (d.getDay() === 0 || d.getDay() === 6 ? 'Week-end' : 'À saisir')}</span>
+        <span style="display:flex;gap:6px;flex-wrap:wrap">${oui(jr.decoucher) && Pill(['Découcher', 'p-violet'])}${oui(jr.valide) && Pill(['Validé', 'p-green'])}${etatEnvoi(qui + '|' + j, 'pointage.enregistrer') && html`<${MarqueEnvoi} etat=${etatEnvoi(qui + '|' + j, 'pointage.enregistrer')}/>`}</span></span>
+        <b style="font-variant-numeric:tabular-nums">${t ? heuresTxt(t) + ' h' : ''}</b>${I.chev}</button>`; })}</div>`;
+}
+
+function FJourHeures({ sh }) {
+  const R = reglages(); const admin = estAdmin();
+  const existantes = liste('pointage').filter(l => l.utilisateur === sh.qui && l.date === sh.date);
+  const jr = liste('journees').find(j => j.id === sh.qui + '|' + sh.date) || {};
+  const bloque = oui(jr.valide) && !admin;
+  const [lignes, setLignes] = useState(existantes.length ? existantes.map(l => ({ activite: l.activite, chantier: l.chantier || '', heures: String(l.heures).replace('.', ','), commentaire: l.commentaire || '' })) : [{ activite: R.activites[0], chantier: '', heures: '', commentaire: '' }]);
+  const [decoucher, setDecoucher] = useState(oui(jr.decoucher));
+  const chantiers = liste('interventions').filter(i => joursDe(i).includes(sh.date) && equipe(i).includes(sh.qui)).map(i => ({ id: i.id, nom: chantierNom(i.id) }));
+  const autres = liste('interventions').filter(i => !['facturee', 'devis_refuse'].includes(i.statut) && !chantiers.some(c => c.id === i.id)).map(i => ({ id: i.id, nom: chantierNom(i.id) })).sort((x, y) => x.nom.localeCompare(y.nom));
+  const setL = (n, k, v) => setLignes(ls => ls.map((l, j) => j === n ? Object.assign({}, l, { [k]: v }) : l));
+  const total = lignes.reduce((s, l) => s + nombre(l.heures), 0);
+  const estChantier = a => /chantier|intervention/i.test(a);
+  const ok = () => {
+    const data = { id: sh.qui + '|' + sh.date, utilisateur: sh.qui, date: sh.date, decoucher, lignes: lignes.map(l => Object.assign({}, l, { heures: nombre(l.heures), chantier: estChantier(l.activite) ? l.chantier : '' })) };
+    enfiler('pointage.enregistrer', data, d => {
+      d.pointage = (d.pointage || []).filter(l => !(l.utilisateur === sh.qui && l.date === sh.date)).concat(data.lignes.filter(l => l.heures > 0 || l.commentaire).map((l, n) => Object.assign({ id: data.id + '|' + n, utilisateur: sh.qui, date: sh.date }, l, { heures: String(l.heures) })));
+      d.journees = d.journees || []; const x = d.journees.find(j => j.id === data.id); if (x) x.decoucher = decoucher ? 'oui' : 'non'; else d.journees.push({ id: data.id, utilisateur: sh.qui, date: sh.date, decoucher: decoucher ? 'oui' : 'non', valide: 'non' });
+    });
+    fermer(); toast('Heures enregistrées : ' + heuresTxt(total) + ' h');
+  };
+  const d = fromIso(sh.date);
+  return html`<${Entete} titre=${Maj(JOURS_L[d.getDay()]) + ' ' + d.getDate() + ' ' + MOIS[d.getMonth()]}/>
+    ${sh.qui !== moi().id && html`<span class="sub">Heures de ${nomU(sh.qui)}</span>`}
+    ${bloque && html`<div class="note">Ce mois est validé. Demandez à un administrateur pour corriger.</div>`}
+    ${lignes.map((l, n) => html`<div class="card" style="padding:10px;display:flex;flex-direction:column;gap:6px">
+      <div style="display:grid;grid-template-columns:minmax(0,1fr) 90px auto;gap:6px;align-items:end">
+        <label class="f" for=${'jh-a' + n}>Activité<select id=${'jh-a' + n} class="in" disabled=${bloque} value=${l.activite} onChange=${e => setL(n, 'activite', e.target.value)}>${[...new Set([...R.activites, l.activite])].map(a => html`<option value=${a} selected=${l.activite === a}>${a}</option>`)}</select></label>
+        <label class="f" for=${'jh-h' + n}>Heures<input id=${'jh-h' + n} class="in" inputmode="decimal" placeholder="7,5" disabled=${bloque} value=${l.heures} onInput=${e => setL(n, 'heures', e.target.value)}/></label>
+        <button class="x" style="width:40px;height:40px" aria-label="Retirer la ligne" disabled=${bloque || lignes.length < 2} onClick=${() => setLignes(lignes.filter((_, j) => j !== n))}>×</button></div>
+      ${estChantier(l.activite) && html`<label class="f" for=${'jh-c' + n}>Chantier (facultatif)<select id=${'jh-c' + n} class="in" disabled=${bloque} value=${l.chantier} onChange=${e => setL(n, 'chantier', e.target.value)}>
+          <option value="">Non précisé</option>${chantiers.length > 0 && html`<optgroup label="Prévus ce jour-là">${chantiers.map(c => html`<option value=${c.id} selected=${l.chantier === c.id}>${c.nom}</option>`)}</optgroup>`}
+          <optgroup label="Autres chantiers">${autres.map(c => html`<option value=${c.id} selected=${l.chantier === c.id}>${c.nom}</option>`)}</optgroup></select></label>`}
+      <input class="in" aria-label="Commentaire" placeholder="Commentaire (facultatif)" disabled=${bloque} value=${l.commentaire} onInput=${e => setL(n, 'commentaire', e.target.value)}/></div>`)}
+    ${!bloque && html`<button class="btn" onClick=${() => setLignes([...lignes, { activite: R.activites[1] || R.activites[0], chantier: '', heures: '', commentaire: '' }])}>+ Ajouter une ligne</button>`}
+    <label class="switch"><input type="checkbox" disabled=${bloque} checked=${decoucher} onChange=${() => setDecoucher(!decoucher)}/> Découcher</label>
+    <div style="display:flex;justify-content:space-between;align-items:baseline"><span class="sub">Total de la journée</span><b style="font-size:18px">${heuresTxt(total)} h</b></div>
+    ${!bloque && html`<button class="btn pri full" onClick=${ok}>Enregistrer la journée</button>`}`;
+}
+
+/* ---------- Récapitulatif de facturation pour Essabora ---------- */
+function RecapFacturation({ i }) {
+  const R = reglages(); const c = client(i.client) || { nom: i.client };
+  const a = i.affaire ? affaire(i.affaire) : null;
+  const bons = liste('bons').filter(b => b.intervention === i.id && b.statut !== 'brouillon');
+  const lignes = bons.flatMap(lignesDe);
+  const heures = lignes.reduce((s, l) => s + heuresLigne(l), 0);
+  const km = lignes.reduce((s, l) => s + nombre(l.km), 0);
+  const pose = bons.flatMap(b => jsonListe(b.materiel));
+  const livre = liste('taches').filter(t => t.type === 'commande' && t.affaire === (i.affaire || i.id) && statutMat(t) === 'livre');
+  const fact = i.facturation || { mode: 'heures', forfait: '' };
+  const forfait = R.forfaits.find(f => f.id === fact.forfait);
+  const taux = nombre(R.tauxHoraire), prixKm = nombre(R.prixKm);
+  const mo = fact.mode === 'forfait' && forfait ? nombre(forfait.prix) : heures * taux;
+  const totKm = km * prixKm;
+  const enr = champs => enfiler('facturation.enregistrer', Object.assign({ id: i.id }, fact, champs), d => { d.interventions.find(x => x.id === i.id).facturation = Object.assign({}, fact, champs); });
+  const jours = [...new Set(lignes.map(l => l.date))].sort();
+  const texte = [
+    'Client : ' + c.nom, 'Adresse : ' + (i.adresse || ''), i.os ? 'N° OS / commande : ' + i.os : (a ? 'Affaire : ' + (a.numero || '') + ' ' + a.titre : ''),
+    'Intervention : ' + (i.numero || '') + (jours.length ? ' · ' + jours.map(dateFr).join(', ') : ''), 'Bons : ' + (bons.map(b => b.numero).join(', ') || 'aucun'),
+    fact.mode === 'forfait' && forfait ? 'Forfait : ' + forfait.libelle + ' · ' + euros(nombre(forfait.prix)) + ' HT' : 'Main-d’œuvre : ' + heuresTxt(heures) + ' h' + (taux ? ' × ' + euros(taux) + ' = ' + euros(mo) + ' HT' : ''),
+    km ? 'Déplacement : ' + heuresTxt(km) + ' km' + (prixKm ? ' × ' + euros(prixKm) + ' = ' + euros(totKm) + ' HT' : '') : '',
+    pose.length ? 'Matériel pose :\n' + pose.map(m => '  - ' + m.d + (m.q ? ' × ' + m.q : '')).join('\n') : '',
+    livre.length ? 'Matériel commandé et livré :\n' + livre.map(t => '  - ' + t.texte + (t.quantite ? ' × ' + t.quantite : '') + (t.reference ? ' (réf. ' + t.reference + ')' : '') + (t.fournisseur ? ' · ' + t.fournisseur : '')).join('\n') : '',
+    fact.note ? 'Note : ' + fact.note : '',
+  ].filter(Boolean).join('\n');
+  const copier = async () => { try { await navigator.clipboard.writeText(texte); toast('Récapitulatif copié : collez-le dans Essabora'); } catch (e) { toast('Copie impossible : sélectionnez le texte à la main.'); } };
+  return html`<div class="card form" style="padding:14px"><h2 class="sec">Récapitulatif pour Essabora</h2>
+    <div class="seg"><button class=${'chip' + (fact.mode !== 'forfait' ? ' on' : '')} onClick=${() => enr({ mode: 'heures' })}>Heures passées</button><button class=${'chip' + (fact.mode === 'forfait' ? ' on' : '')} disabled=${!R.forfaits.length} onClick=${() => enr({ mode: 'forfait', forfait: fact.forfait || (R.forfaits[0] || {}).id })}>Forfait</button></div>
+    ${fact.mode === 'forfait' && html`<select class="in" aria-label="Forfait" value=${fact.forfait} onChange=${e => enr({ forfait: e.target.value })}>${R.forfaits.map(f => html`<option value=${f.id} selected=${fact.forfait === f.id}>${f.libelle}${f.typeClient ? ' · ' + f.typeClient : ''} · ${euros(nombre(f.prix))} HT</option>`)}</select>`}
+    ${!R.forfaits.length && html`<span class="sub">Aucun forfait : ajoutez-les dans Paramètres › Tarifs.</span>`}
+    ${!taux && fact.mode !== 'forfait' && html`<span class="sub">Taux horaire non renseigné (Paramètres › Tarifs) : seules les heures sont reprises.</span>`}
+    <pre style="white-space:pre-wrap;font:inherit;font-size:13.5px;line-height:1.55;margin:0;background:var(--chip);padding:10px 12px;border-radius:10px;user-select:text">${texte}</pre>
+    <input class="in" aria-label="Note pour la facture" placeholder="Note pour la facture (facultatif)" value=${fact.note || ''} onChange=${e => enr({ note: e.target.value.trim() })}/>
+    <button class="btn pri" onClick=${copier}>Copier le récapitulatif</button></div>`;
+}
+
+/* ---------- Paramètres : tarifs, listes, horaires ---------- */
+function ReglagesGestion() {
+  const R = reglages();
+  const enr = (k, v) => enfiler('parametres.enregistrer', { [k]: v }, d => { d.reglages = Object.assign({}, d.reglages || {}, { [k]: v }); });
+  const [nf, setNf] = useState({ libelle: '', typeClient: '', prix: '' });
+  const types = [...new Set(liste('clients').map(c => c.type).filter(Boolean))].sort();
+  const ajouterForfait = () => { enr('forfaits', [...R.forfaits, Object.assign({ id: uid() }, nf, { libelle: nf.libelle.trim(), prix: nf.prix.trim() })]); setNf({ libelle: '', typeClient: '', prix: '' }); };
+  const modifierForfait = (id, k, v) => enr('forfaits', R.forfaits.map(f => f.id === id ? Object.assign({}, f, { [k]: v }) : f));
+  const hor = Object.assign({ 'Matin': ['08:00', '12:00'], 'Après-midi': ['13:30', '17:30'], 'Journée': ['08:00', '17:30'], 'Soir': ['18:00', '21:00'] }, R.horaires);
+  const ListeTexte = ({ k, titre, aide }) => html`<label class="f" for=${'rg-' + k}>${titre}<textarea id=${'rg-' + k} class="in" style="min-height:120px" onChange=${e => { const v = e.target.value.split('\n').map(x => x.trim()).filter(Boolean); if (v.length) enr(k, v); }}>${R[k].join('\n')}</textarea></label><span class="sub">${aide}</span>`;
+  return html`<div class="card form" style="padding:14px"><h2 class="sec">Tarifs (repris dans le récapitulatif Essabora)</h2>
+      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">
+        <label class="f" for="rg-th">Taux horaire HT (€)<input id="rg-th" class="in" inputmode="decimal" value=${R.tauxHoraire} onChange=${e => enr('tauxHoraire', e.target.value.trim())}/></label>
+        <label class="f" for="rg-km">Prix du km HT (€)<input id="rg-km" class="in" inputmode="decimal" value=${R.prixKm} onChange=${e => enr('prixKm', e.target.value.trim())}/></label></div>
+      <h2 class="sec" style="margin-top:6px">Forfaits</h2>
+      ${R.forfaits.map(f => html`<div style="display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) 80px auto;gap:6px;align-items:center">
+        <input class="in" aria-label="Libellé" value=${f.libelle} onChange=${e => modifierForfait(f.id, 'libelle', e.target.value.trim())}/>
+        <select class="in" aria-label="Type de client" value=${f.typeClient} onChange=${e => modifierForfait(f.id, 'typeClient', e.target.value)}><option value="">Tous</option>${types.map(t => html`<option value=${t} selected=${f.typeClient === t}>${t}</option>`)}</select>
+        <input class="in" aria-label="Prix HT" inputmode="decimal" value=${f.prix} onChange=${e => modifierForfait(f.id, 'prix', e.target.value.trim())}/>
+        <button class="x" style="width:36px;height:36px" aria-label=${'Supprimer ' + f.libelle} onClick=${() => ouvrir('confirmer', { texte: 'Supprimer le forfait « ' + f.libelle + ' » ?', ok: () => enr('forfaits', R.forfaits.filter(x => x.id !== f.id)) })}>×</button></div>`)}
+      <div style="display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) 80px auto;gap:6px;align-items:center">
+        <input class="in" aria-label="Nouveau forfait" placeholder="Ex. : Dépannage < 1 h" value=${nf.libelle} onInput=${e => setNf(Object.assign({}, nf, { libelle: e.target.value }))}/>
+        <select class="in" aria-label="Type de client" value=${nf.typeClient} onChange=${e => setNf(Object.assign({}, nf, { typeClient: e.target.value }))}><option value="">Tous</option>${types.map(t => html`<option value=${t}>${t}</option>`)}</select>
+        <input class="in" aria-label="Prix HT" inputmode="decimal" placeholder="€ HT" value=${nf.prix} onInput=${e => setNf(Object.assign({}, nf, { prix: e.target.value }))}/>
+        <button class="btn sm" disabled=${!nf.libelle.trim() || !nf.prix.trim()} onClick=${ajouterForfait}>Ajouter</button></div></div>
+    <div class="card form" style="padding:14px"><h2 class="sec">Listes</h2>
+      <${ListeTexte} k="activites" titre="Activités du pointage (une par ligne)" aide="La première ligne doit rester l'activité « chantier », elle seule propose de choisir le chantier."/>
+      <${ListeTexte} k="fournisseurs" titre="Fournisseurs (un par ligne)" aide="Proposes dans les demandes de matériel."/></div>
+    <div class="card form" style="padding:14px"><h2 class="sec">Horaires des créneaux (agenda Google)</h2>
+      ${Object.keys(hor).map(cr => html`<div style="display:grid;grid-template-columns:110px repeat(2,minmax(0,1fr));gap:6px;align-items:center"><b>${cr}</b>
+        <input class="in" type="time" aria-label=${cr + ' début'} value=${hor[cr][0]} onChange=${e => enr('horaires', Object.assign({}, hor, { [cr]: [e.target.value, hor[cr][1]] }))}/>
+        <input class="in" type="time" aria-label=${cr + ' fin'} value=${hor[cr][1]} onChange=${e => enr('horaires', Object.assign({}, hor, { [cr]: [hor[cr][0], e.target.value] }))}/></div>`)}
+      <span class="sub">Utilisés dans le titre des événements de l'agenda pour les prochaines planifications.</span></div>`;
+}
+
+/* ---------- Reconnexion (vrai bouton Google) ---------- */
+function FReconnexion() {
+  const ref = useRef(null); const [etat, setEtat] = useState('');
+  useEffect(() => {
+    preparerGoogle().then(ok => {
+      if (ok && ref.current) google.accounts.id.renderButton(ref.current, { theme: 'outline', size: 'large', text: 'signin_with', shape: 'pill', locale: 'fr', width: 280 });
+      else setEtat('Connexion Google indisponible : vérifiez le réseau.');
+    });
+  }, []);
+  return html`<${Entete} titre="Se reconnecter"/>
+    <span class="sub">Votre connexion a expiré. Reconnectez-vous avec votre compte Google : vos saisies en attente${S.outbox.length ? ' (' + S.outbox.length + ')' : ''} sont gardées et partiront juste après.</span>
+    <div ref=${ref} style="display:flex;justify-content:center;min-height:44px"></div>
+    ${etat && html`<div class="note">${etat}</div>`}`;
+}
+
 /* ---------- fenêtres du bas ---------- */
 function Fenetre() {
   const sh = S.sheet; if (!sh) return null;
-  const corps = { plus: FPlus, utilisateur: FUtilisateur, document: FDocument, voir: FVoir, contact: FContact, confirmer: FConfirmer, affaire: FAffaire, vehicule: FVehicule, vdemande: FVDemande, vrdv: FVRdv, vfait: FVFait, intervention: FIntervention, modifint: FModifInt, facture: FFacture, bon: FBon, planifier: FPlanifier, jour: FJour }[sh.kind];
+  const corps = { plus: FPlus, utilisateur: FUtilisateur, document: FDocument, voir: FVoir, contact: FContact, confirmer: FConfirmer, affaire: FAffaire, vehicule: FVehicule, vdemande: FVDemande, vrdv: FVRdv, vfait: FVFait, intervention: FIntervention, modifint: FModifInt, facture: FFacture, bon: FBon, planifier: FPlanifier, jour: FJour, materiel: FMateriel, jourHeures: FJourHeures, reconnexion: FReconnexion }[sh.kind];
   return html`<div class="sheet-bg"><div class="sheet" role="dialog" aria-modal="true"><${corps} sh=${sh}/></div></div>`;
 }
 const Entete = ({ titre }) => html`<div class="hd"><h2 class="sec" style="font-size:17px">${titre}</h2><button class="x" aria-label="Fermer" onClick=${fermer}>×</button></div>`;
@@ -1243,6 +1529,8 @@ function FPlus() {
     <div class="list">
       ${item('Mon profil', 'Infos, tailles, documents', () => allerA('profil'))}
       ${item('Véhicules', 'Entretiens, signalements', () => allerA('vehicules'))}
+      ${item('Matériel', 'Demandes de matériel, commandes', () => allerA('materiel'))}
+      ${item('Heures', 'Pointage, découchers' + (admin ? ', export paie' : ''), () => allerA('heures'))}
       ${admin && item('Interventions', 'Toutes les interventions, facturation', () => allerA('interventions'))}
       ${admin && item('Fiches de l’équipe', 'Infos, tailles et documents', () => allerA('fiches'))}
       ${admin && item('Alertes', 'À planifier, devis, facturation, documents', () => allerA('alertes'))}
@@ -1253,9 +1541,10 @@ function FPlus() {
       <span class="sub" style="font-weight:400">Automatique suit le réglage du téléphone.</span></div>
     <div class="list">
       ${item('Synchroniser maintenant', S.outbox.length ? S.outbox.length + ' saisie(s) en attente' : 'Recharger les données du serveur', () => { fermer(); S.outbox.length ? vider() : recharger(); })}
+      ${!DEMO && item('Déconnecter tous mes appareils', 'Téléphone perdu ou changé : il faudra se reconnecter partout', () => ouvrir('confirmer', { texte: 'Déconnecter tous vos appareils, y compris celui-ci ?', ok: async () => { const r = await direct('session.fermerTout', {}); if (r && r.ok) deconnecter(); } }))}
       ${item('Se déconnecter', S.outbox.length ? 'Attention : ' + S.outbox.length + ' saisie(s) pas encore envoyée(s) seraient perdues' : 'Revenir à l’écran de connexion', () => deconnecter())}
     </div>
-    <span class="sub" style="text-align:center">${DEMO ? 'Mode démo' : 'Serveur ' + ((S.data && S.data.versionServeur) || '?')} · application lot 4</span>`;
+    <span class="sub" style="text-align:center">${DEMO ? 'Mode démo' : 'Serveur ' + ((S.data && S.data.versionServeur) || '?')} · application lot 5</span>`;
 }
 
 function FUtilisateur({ sh }) {
@@ -1392,7 +1681,7 @@ function Appli() {
     <div class="empty">${S.chargement ? 'Chargement de vos données…' : 'Impossible de charger les données. Vérifiez le réseau.'}</div>
     ${!S.chargement && html`<button class="btn pri" onClick=${demarrer}>Réessayer</button>`}<button class="btn" onClick=${() => deconnecter()}>Changer de compte</button></div></div>`;
   const cur = S.nav[S.nav.length - 1];
-  const vues = { home: Accueil, alertes: Alertes, profil: Profil, fiches: Fiches, utilisateurs: Utilisateurs, chantiers: Chantiers, clients: Clients, client: Client, parametres: Parametres, affaire: Affaire, vehicules: Vehicules, intervention: Intervention, planning: Planning, interventions: Interventions };
+  const vues = { home: Accueil, alertes: Alertes, profil: Profil, fiches: Fiches, utilisateurs: Utilisateurs, chantiers: Chantiers, clients: Clients, client: Client, parametres: Parametres, affaire: Affaire, vehicules: Vehicules, intervention: Intervention, planning: Planning, interventions: Interventions, materiel: Materiel, heures: Heures };
   const Vue = vues[cur.s] || Accueil;
   const attente = S.outbox.length;
   const etat = !S.online ? ['Hors connexion' + (attente ? ' · ' + attente : ''), ' off'] : S.syncing ? ['Synchronisation…', ''] : attente ? [attente + ' en attente', ' off'] : ['À jour', ''];
@@ -1404,7 +1693,7 @@ function Appli() {
     ${DEMO && html`<div class="demo">Mode démo : données d'exemple, rien n'est enregistré.</div>`}
     ${S.voirSalarie && html`<div class="demo" style="display:flex;justify-content:space-between;align-items:center;gap:8px">Vue salarié : vous voyez l'application comme un salarié la verra.<button class="btn sm" onClick=${() => maj(s => { s.voirSalarie = false; })}>Revenir</button></div>`}
     ${!S.online && html`<div class="offbar">Pas de réseau : vos saisies restent sur le téléphone et partiront au retour du réseau.</div>`}
-    ${S.reconnexion && html`<div class="offbar" style="display:flex;justify-content:space-between;align-items:center;gap:8px">Reconnexion nécessaire pour envoyer vos saisies.<button class="btn sm" onClick=${reconnecter}>Se reconnecter</button></div>`}
+    ${S.reconnexion && html`<div class="offbar" style="display:flex;justify-content:space-between;align-items:center;gap:8px">Reconnexion nécessaire pour envoyer vos saisies.<button class="btn sm" onClick=${() => reconnecter(true)}>Se reconnecter</button></div>`}
     <div class="corps">
     <main class="main" key=${S.nav.length + cur.s + (cur.id || '')} onTouchStart=${tirerDebut} onTouchMove=${tirerBouge} onTouchEnd=${tirerFin}>${S.tirer && html`<div class="note" style="text-align:center">Relâchez pour actualiser</div>`}<${Vue} ...${cur}/></main>
     <nav class="nav">${tabs.map(([k, l, ic]) => html`<button class=${S.tab === k ? 'on' : ''} onClick=${() => onglet(k)}>${ic}${l}</button>`)}
