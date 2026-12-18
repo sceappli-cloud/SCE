@@ -1371,12 +1371,6 @@ function Heures() {
     setCharge('Chargement…');
     appeler('pointage.lire', { mois: m }).then(r => { if (r && r.ok) { const garder = x => !String(x.date).startsWith(m); S.data.pointage = [...liste('pointage').filter(garder), ...r.pointage]; S.data.journees = [...liste('journees').filter(garder), ...r.journees]; } setCharge(''); rerender(); }).catch(() => setCharge('Pas de réseau.'));
   }, [m]);
-  const exporter = async () => {
-    const r = await direct('pointage.export', { mois: m }, { sansRecharger: true });
-    if (!r || !r.ok) return;
-    [[r.detail, r.nomDetail], [r.recap, r.nomRecap]].forEach(([txt, nom]) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/csv;charset=utf-8' })); a.download = nom; document.body.appendChild(a); a.click(); a.remove(); });
-    toast('2 fichiers CSV téléchargés');
-  };
   const valider = v => enfiler('pointage.valider', { mois: m, utilisateur: qui, valide: v }, d => { d.journees = d.journees || []; jours.forEach(j => { const id = qui + '|' + j; let x = d.journees.find(y => y.id === id); if (!x && lignes.some(l => l.date === j)) { x = { id, utilisateur: qui, date: j, decoucher: 'non' }; d.journees.push(x); } if (x) x.valide = v ? 'oui' : 'non'; }); });
   return html`<${Retour}/><h1 class="ttl">Heures</h1>
     ${admin && html`<div class="chips">${users.map(u => html`<button class=${'chip' + (qui === u.id ? ' on' : '')} style="display:inline-flex;gap:6px;align-items:center" onClick=${() => setQui(u.id)}><${Pastille} id=${u.id}/>${u.prenom}</button>`)}</div>`}
@@ -1390,11 +1384,11 @@ function Heures() {
       <div style="display:flex;justify-content:space-between" class="sub"><span>Restaurants</span><span>${restos}</span></div>
       <div style="display:flex;justify-content:space-between" class="sub"><span>Découchers</span><span>${decouchers}</span></div>
       ${valide ? Pill(['Mois validé', 'p-green']) : Pill(['Mois pas encore validé', 'p-gray'])}</div>
-    ${admin && html`<div class="btns">${valide ? html`<button class="btn" style="flex:1" onClick=${() => valider(false)}>Rouvrir le mois</button>` : html`<button class="btn dark" style="flex:1" onClick=${() => valider(true)}>Valider le mois de ${(utilisateur(qui) || {}).prenom}</button>`}
-      <${BoutonAttente} class="btn" style="flex:1" onClick=${exporter}>Exporter le mois (CSV)<//></div>
+    ${admin && html`<div class="btns">${valide ? html`<button class="btn" style="flex:1" onClick=${() => valider(false)}>Rouvrir le mois</button>` : html`<button class="btn dark" style="flex:1" onClick=${() => valider(true)}>Valider le mois de ${(utilisateur(qui) || {}).prenom}</button>`}</div>
       <div class="btns"><${BoutonAttente} class="btn" style="flex:1" texte="Mise à jour…" onClick=${() => ouvrirFeuille(m, 'url')}>Feuilles de paie<//>
-        <${BoutonAttente} class="btn" style="flex:1" texte="Mise à jour…" onClick=${() => ouvrirFeuille(m, 'urlReleve')}>Relevé d'heures<//></div>
-      <span class="sub">Tous les salariés. À chaque validation, le Drive (Paie (privé) › année) se met à jour tout seul : feuilles de paie du mois (détail et total), cumul « Paie – totaux » (un onglet par année) et « Relevé heures » de l'année (un onglet par mois, une fiche par salarié).</span>`}
+        <${BoutonAttente} class="btn" style="flex:1" texte="Mise à jour…" onClick=${() => ouvrirFeuille(m, 'urlReleve')}>Relevé d'heures<//>
+        <${BoutonAttente} class="btn" style="flex:1" texte="Mise à jour…" onClick=${() => ouvrirFeuille(m, 'chantiers')}>Heures par chantier<//></div>
+      <span class="sub">À chaque validation, le Drive (Paie (privé) › année) se met à jour tout seul : feuilles de paie du mois (un onglet par salarié et le total), cumul « Paie – totaux » et « Relevé heures » de l'année. « Heures par chantier » se met à jour à chaque saisie d'heures.</span>`}
     <div class="list">${jours.map(j => { const l = lignes.filter(x => x.date === j); const jr = journees.find(x => x.date === j) || {}; const t = l.reduce((s, x) => s + nombre(x.heures), 0); const d = fromIso(j);
       return html`<button class="row" onClick=${() => ouvrir('jourHeures', { date: j, qui })}><span class="grow"><span class="t">${Maj(JOURS_L[d.getDay()])} ${d.getDate()} ${MOIS[d.getMonth()]}</span>
         <span class="sub">${l.length ? l.map(x => x.activite + ' ' + heuresTxt(nombre(x.heures)) + ' h').join(' · ') : (d.getDay() === 0 || d.getDay() === 6 ? 'Week-end' : 'À saisir')}</span>
@@ -1405,7 +1399,8 @@ function Heures() {
 /** Met à jour les Google Sheets de paie du mois et ouvre celui demandé dans un nouvel onglet. */
 async function ouvrirFeuille(mois, quoi) {
   const w = window.open('', '_blank');
-  const r = await direct('pointage.feuille', { mois }, { sansRecharger: true });
+  const r = quoi === 'chantiers' ? await direct('pointage.chantiers', {}, { sansRecharger: true }) : await direct('pointage.feuille', { mois }, { sansRecharger: true });
+  if (quoi === 'chantiers') quoi = 'url';
   if (r && r.ok && r[quoi]) { if (w) w.location = r[quoi]; else location.href = r[quoi]; } else if (w) w.close();
 }
 

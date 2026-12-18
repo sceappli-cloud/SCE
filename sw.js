@@ -3,7 +3,7 @@
  * Les données (clients, fiches…) sont gardées à part, dans la base locale du navigateur (voir app.js).
  * Changez VERSION à chaque mise en ligne d'une nouvelle version pour que les téléphones la récupèrent.
  */
-const VERSION = 'sce-lot5-4';
+const VERSION = 'sce-lot5-5';
 const FICHIERS = [
   './', 'index.html', 'styles.css', 'config.js', 'app.js', 'demo.js', 'vendor/htm-preact.js',
   'manifest.webmanifest', 'img/logo-sce.png', 'img/logo-sce-dark.png', 'icons/icon-192.png', 'icons/apple-touch-icon.png',
