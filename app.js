@@ -1416,7 +1416,7 @@ function FJourHeures({ sh }) {
   const bloque = oui(jr.valide) && !admin;
   const [lignes, setLignes] = useState(existantes.length ? existantes.map(l => ({ activite: l.activite, chantier: l.chantier || '', heures: String(l.heures).replace('.', ','), commentaire: l.commentaire || '' })) : [{ activite: R.activites[0], chantier: '', heures: '', commentaire: '' }]);
   const [decoucher, setDecoucher] = useState(oui(jr.decoucher));
-  const [panier, setPanier] = useState(oui(jr.panier)); const [resto, setResto] = useState(oui(jr.restaurant));
+  const [panier, setPanier] = useState(jr.panier ? oui(jr.panier) : true); const [resto, setResto] = useState(oui(jr.restaurant));
   const chantiers = liste('interventions').filter(i => joursDe(i).includes(sh.date) && equipe(i).includes(sh.qui)).map(i => ({ id: i.id, nom: chantierNom(i.id) }));
   const autres = liste('interventions').filter(i => !['facturee', 'devis_refuse'].includes(i.statut) && !chantiers.some(c => c.id === i.id)).map(i => ({ id: i.id, nom: chantierNom(i.id) })).sort((x, y) => x.nom.localeCompare(y.nom));
   const setL = (n, k, v) => setLignes(ls => ls.map((l, j) => j === n ? Object.assign({}, l, { [k]: v }) : l));
