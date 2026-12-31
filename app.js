@@ -332,6 +332,7 @@ function alertes() {
   (S.data.taches || []).filter(t => t.type === 'commande' && statutMat(t) === 'demande').forEach(t => out.push({ grp: 'Matériel à commander · ' + (t.fournisseur || 'sans fournisseur'), t: t.texte + (t.quantite ? ' × ' + t.quantite : ''), sub: (t.reference ? 'Réf. ' + t.reference + ' · ' : '') + chantierNom(t.affaire) + (t.dateSouhaitee ? ' · souhaité le ' + quand(t.dateSouhaitee) : ''), pill: ['Demandé par ' + t.creePar, 'p-amber'], go: () => go('materiel') }));
   const itv = liste('interventions');
   itv.filter(i => i.statut === 'aplanifier').forEach(i => out.push({ grp: 'À planifier', t: nomClient(i.client), sub: String(i.description).slice(0, 80), pill: i.urgence === 'urgente' ? ['Urgent', 'p-red'] : estVisite(i) ? ['Visite pour devis', 'p-violet'] : ['À planifier', 'p-amber'], go: () => go('intervention', { id: i.id }) }));
+  itv.filter(i => i.agendaAlerte).forEach(i => out.push({ grp: 'Google Agenda : à vérifier', t: nomClient(i.client), sub: (i.numero ? i.numero + ' · ' : '') + i.agendaAlerte, pill: ['Supprimée de l’agenda', 'p-red'], go: () => go('intervention', { id: i.id }) }));
   itv.filter(i => i.statut === 'devis_afaire').forEach(i => out.push({ grp: 'Devis à faire', t: nomClient(i.client), sub: String(i.description).slice(0, 80), pill: ['Devis à faire', 'p-amber'], go: () => go('intervention', { id: i.id }) }));
   itv.filter(i => i.statut === 'terminee').forEach(i => out.push({ grp: 'Terminées : à passer « À facturer »', t: nomClient(i.client), sub: i.numero + ' · ' + String(i.description).slice(0, 60), pill: ['Terminée', 'p-green'], go: () => go('intervention', { id: i.id }) }));
   itv.filter(i => i.statut === 'afacturer').forEach(i => out.push({ grp: 'À facturer dans Essabora', t: nomClient(i.client), sub: i.numero + (i.os ? ' · OS ' + i.os : ''), pill: ['À facturer', 'p-red'], go: () => go('intervention', { id: i.id }) }));
@@ -842,8 +843,22 @@ function rdvDuJour(j, qui) {
     const v = liste('vehicules').find(y => y.id === x.vehicule) || {};
     out.push({ cle: x.id, creneau: x.rdvCreneau || 'Journée', nom: (v.immat || '') + (x.rdvHeure ? ' · ' + x.rdvHeure.replace(':', 'h') : ''), cls: 'veh', techs: [x.rdvQui], etiquette: 'Garage', sub: [x.type, x.garage, x.rdvQui].filter(Boolean).join(' · '), go: () => go('vehicules') });
   });
+  // Rendez-vous saisis à la main dans Google Agenda (en gris), sauf ceux déjà transformés en intervention
+  const transformes = new Set(liste('interventions').map(i => i.agendaSource).filter(Boolean));
+  liste('agendaGoogle').filter(x => x.debut <= j && j <= x.fin && (!qui || x.utilisateur === qui) && !transformes.has(x.id)).forEach(x => out.push({
+    cle: x.id, creneau: creneauAgenda(x), nom: (x.heure ? x.heure.split('-')[0].replace(':', 'h') + ' · ' : '') + x.titre, cls: 'agd', gris: true, techs: [x.utilisateur], etiquette: 'Agenda',
+    sub: [x.heure ? x.heure.replace(/:/g, 'h').replace('-', ' – ') : 'Journée', x.lieu, nomU(x.utilisateur)].filter(Boolean).join(' · '), go: () => ouvrir('agendaEvt', { id: x.id }),
+  }));
   return out.sort((a, b) => CRENEAUX.indexOf(a.creneau) - CRENEAUX.indexOf(b.creneau));
 }
+
+/** Créneau d'un rendez-vous Google Agenda d'après son heure de début. */
+function creneauAgenda(x) {
+  if (x.journee === 'oui' || !x.heure) return 'Journée';
+  const h = x.heure.split('-')[0];
+  return h < '12:00' ? 'Matin' : h < '18:00' ? 'Après-midi' : 'Soir';
+}
+const STYLE_GRIS = 'color:var(--st-gray);background:var(--st-gray-bg);border:1px dashed var(--muted)';
 
 /* ---------- Couleurs par personne (planning) ---------- */
 const PALETTE = [['jaune', 'Jaune'], ['orange', 'Orange'], ['rouge', 'Rouge'], ['rose', 'Rose'], ['violet', 'Violet'], ['bleu', 'Bleu'], ['cyan', 'Turquoise'], ['vert', 'Vert'], ['olive', 'Olive'], ['brun', 'Marron'], ['gris', 'Gris']];
@@ -875,7 +890,7 @@ function FIntervention({ sh }) {
   const [cat, setCat] = useState(sh.categorie || 'intervention');
   const [cid, setCid_] = useState(sh.client || (a0 && a0.client) || '');
   const [aff, setAff] = useState(sh.affaire || '');
-  const [adresse, setAdresse] = useState(''); const [desc, setDesc] = useState(''); const [urg, setUrg] = useState('normale'); const [os, setOs] = useState(''); const [devis, setDevis] = useState('');
+  const [adresse, setAdresse] = useState(sh.adresse || ''); const [desc, setDesc] = useState(sh.description || ''); const [urg, setUrg] = useState('normale'); const [os, setOs] = useState(''); const [devis, setDevis] = useState('');
   const [fichiers, setFichiers] = useState([]); const [envoi, setEnvoi] = useState(false); const [err, setErr] = useState('');
   const c = cid ? client(cid) : null;
   const setCid = id => { setCid_(id); const x = client(id); setAdresse(x ? [x.adresse, x.cp, x.ville].filter(Boolean).join(' ') : ''); if (!sh.affaire) setAff(''); };
@@ -886,7 +901,7 @@ function FIntervention({ sh }) {
   const ok = async () => {
     setErr('');
     const id = uid();
-    const data = { id, categorie: cat, client: cid, affaire: aff, adresse: adresse.trim(), description: desc.trim(), urgence: visite ? 'normale' : urg, os: os.trim(), devis: !visite && !aff ? devis.trim() : '' };
+    const data = { id, categorie: cat, client: cid, affaire: aff, adresse: adresse.trim(), description: desc.trim(), urgence: visite ? 'normale' : urg, os: os.trim(), devis: !visite && !aff ? devis.trim() : '', agendaSource: sh.agendaSource || '' };
     if (visite && !aff) data.nouvelleAffaire = { id: uid(), titre: desc.trim().split('\n')[0].slice(0, 80) };
     const local = d => {
       d.interventions = d.interventions || [];
@@ -962,6 +977,10 @@ function Intervention({ id }) {
       <span style="display:flex;gap:6px;flex-wrap:wrap">${Pill(stItv(i))}${visite && Pill(['Visite pour devis', 'p-violet'])}${i.urgence === 'urgente' && Pill(['Urgent', 'p-red'])}</span>
       <span class="sub">${i.numero || 'Numéro attribué à la synchronisation'}${i.facture ? ' · facture ' + i.facture : ''}</span>
       <h1 class="ttl"><button class="back" style="display:inline;padding:0;min-height:0;font:inherit;color:inherit" onClick=${() => go('client', { id: i.client })}>${c.nom}</button></h1></div>
+    ${i.agendaAlerte && admin && html`<div class="note" role="alert" style="background:var(--brand-soft);color:var(--brand-text);display:flex;flex-direction:column;gap:8px">
+      <span><b>Google Agenda :</b> ${i.agendaAlerte}.</span>
+      <div class="btns"><button class="btn sm" style="flex:1" onClick=${() => { enfiler('intervention.planifier', { id, jours: joursDe(i), creneau: i.creneau, tech1: i.tech1, tech2: i.tech2 }, d => { const x = d.interventions.find(y => y.id === id); x.agendaAlerte = ''; }); toast('Remise dans les agendas Google'); }}>Remettre dans les agendas</button>
+        <button class="btn sm" style="flex:1" onClick=${() => { enfiler('intervention.deplanifier', { id }, d => { const x = d.interventions.find(y => y.id === id); x.jours = ''; x.creneau = ''; x.agendaAlerte = ''; if (x.statut === 'planifiee') x.statut = 'aplanifier'; }); toast('Retirée du planning'); }}>Retirer du planning</button></div></div>`}
     ${!a && !visite && (admin || moiTech) && html`<${LigneDevis} valeur=${i.devis} action="intervention.modifier" id=${id} table="interventions"/>`}
     <div class="card" style="padding:14px"><dl class="kv">
       <dt>Demande</dt><dd style="white-space:pre-wrap">${i.description || '—'}</dd>
@@ -1243,13 +1262,28 @@ function Planning() {
       <button class="btn sm" aria-label="Suivant" style="transform:scaleX(-1)" onClick=${() => decaler(1)}>${I.left}</button></div>
     ${vue === 'semaine' ? html`<div class="scroll-x"><div class="week" style="min-width:340px">
         <span></span>${jours5.map(j => html`<button class=${'h' + (j === auj ? ' today' : '')} aria-label=${'Voir la journée du ' + jourCourt(j)} onClick=${() => ouvrir('jour', { date: j, qui })}>${jourCourt(j)}</button>`)}
-        ${lignes.map(cr => html`<span class="lab">${cr}</span>${jours5.map(j => html`<div class="cell">${rdvDuJour(j, qui).filter(x => x.creneau === cr).map(x => html`<button class="ev" style=${styleEv(x.techs)} onClick=${x.go}>${x.etiquette && html`<b>${x.etiquette} · </b>`}${x.nom}</button>`)}</div>`)}`)}
+        ${lignes.map(cr => html`<span class="lab">${cr}</span>${jours5.map(j => html`<div class="cell">${rdvDuJour(j, qui).filter(x => x.creneau === cr).map(x => html`<button class="ev" style=${x.gris ? STYLE_GRIS : styleEv(x.techs)} onClick=${x.go}>${x.etiquette && html`<b>${x.etiquette} · </b>`}${x.nom}</button>`)}</div>`)}`)}
       </div></div>
       ${rdvWe.length > 0 && html`<div class="list"><div style="padding:10px 14px 2px"><h2 class="sec">Week-end</h2></div>${rdvWe.map(x => html`<button class="row" onClick=${x.go}><span class="grow"><span class="t">${x.nom}</span><span class="sub">${jourCourt(x.j)} · ${x.creneau} · ${x.sub}</span></span>${I.chev}</button>`)}</div>`}`
     : html`<div class="month">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map(x => html`<span class="sub" style="text-align:center;font-weight:700;border:none;background:none;min-height:0">${x}</span>`)}
         ${cases.map(d => { const j = iso(d), l = rdvDuJour(j, qui); return html`<button class=${(j === auj ? 'today ' : '') + (d.getMonth() !== ref.getMonth() ? 'out' : '')} aria-label=${'Voir la journée du ' + jourCourt(j)} onClick=${() => ouvrir('jour', { date: j, qui })}>${d.getDate()}${l.length ? html`<i>${l.length} RDV</i><span style="display:flex;gap:3px;flex-wrap:wrap;margin-top:3px">${[...new Set(l.flatMap(x => x.techs))].filter(Boolean).map(t => html`<${Pastille} id=${t}/>`)}</span>` : ''}</button>`; })}</div>`}
     <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">${users.map(u => html`<span class="sub" style="display:flex;gap:6px;align-items:center"><${Pastille} id=${u.id}/>${u.prenom}</span>`)}</div>
-    <span class="sub">Touchez un jour pour l'afficher en grand. Couleur = technicien (deux couleurs = deux techniciens). Étiquettes : URGENT, Devis, Garage.</span>`;
+    <span class="sub">Touchez un jour pour l'afficher en grand. Couleur = technicien (deux couleurs = deux techniciens). Étiquettes : URGENT, Devis, Garage. En gris : rendez-vous saisis directement dans Google Agenda.</span>`;
+}
+
+/** Rendez-vous saisi à la main dans Google Agenda : détail et transformation en intervention. */
+function FAgendaEvt({ sh }) {
+  const x = liste('agendaGoogle').find(y => y.id === sh.id);
+  if (!x) return html`<${Entete} titre="Rendez-vous"/><div class="empty">Ce rendez-vous n'est plus dans l'agenda.</div>`;
+  const quand = x.debut === x.fin ? jourCourt(x.debut) : jourCourt(x.debut) + ' au ' + jourCourt(x.fin);
+  return html`<${Entete} titre=${x.titre}/>
+    <div class="card" style="padding:14px"><dl class="kv">
+      <dt>Quand</dt><dd>${quand}${x.heure ? ' · ' + x.heure.replace(/:/g, 'h').replace('-', ' – ') : ' · journée'}</dd>
+      <dt>Agenda de</dt><dd>${nomU(x.utilisateur)}</dd>
+      ${x.lieu && html`<dt>Lieu</dt><dd>${x.lieu}</dd>`}</dl></div>
+    <span class="sub">Rendez-vous saisi directement dans Google Agenda, pas dans l'application.</span>
+    ${estAdmin() && html`<button class="btn pri full" onClick=${() => ouvrir('intervention', { description: x.titre, adresse: x.lieu, agendaSource: x.id })}>Créer une intervention à partir de ce rendez-vous</button>
+      <span class="sub">Une fois l'intervention planifiée, ce rendez-vous est remplacé dans l'agenda par celui de l'application.</span>`}`;
 }
 
 function FJour({ sh }) {
@@ -1568,7 +1602,7 @@ function FReconnexion() {
 /* ---------- fenêtres du bas ---------- */
 function Fenetre() {
   const sh = S.sheet; if (!sh) return null;
-  const corps = { plus: FPlus, utilisateur: FUtilisateur, document: FDocument, voir: FVoir, contact: FContact, confirmer: FConfirmer, affaire: FAffaire, vehicule: FVehicule, vdemande: FVDemande, vrdv: FVRdv, vfait: FVFait, intervention: FIntervention, modifint: FModifInt, facture: FFacture, bon: FBon, planifier: FPlanifier, jour: FJour, materiel: FMateriel, jourHeures: FJourHeures, reconnexion: FReconnexion }[sh.kind];
+  const corps = { agendaEvt: FAgendaEvt, plus: FPlus, utilisateur: FUtilisateur, document: FDocument, voir: FVoir, contact: FContact, confirmer: FConfirmer, affaire: FAffaire, vehicule: FVehicule, vdemande: FVDemande, vrdv: FVRdv, vfait: FVFait, intervention: FIntervention, modifint: FModifInt, facture: FFacture, bon: FBon, planifier: FPlanifier, jour: FJour, materiel: FMateriel, jourHeures: FJourHeures, reconnexion: FReconnexion }[sh.kind];
   return html`<div class="sheet-bg"><div class="sheet" role="dialog" aria-modal="true"><${corps} sh=${sh}/></div></div>`;
 }
 const Entete = ({ titre }) => html`<div class="hd"><h2 class="sec" style="font-size:17px">${titre}</h2><button class="x" aria-label="Fermer" onClick=${fermer}>×</button></div>`;
