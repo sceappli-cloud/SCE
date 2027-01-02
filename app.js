@@ -482,7 +482,7 @@ function Parametres() {
 
 /* ====================================================================== */
 /* ---------- Lot 2 : affaires, notes, suivi, fichiers, tâches, véhicules ---------- */
-const ST_AFF = { chiffrage: ['Chiffrage', 'p-amber'], attente: ['Attente réponse', 'p-violet'], encours: ['En cours', 'p-blue'], terminee: ['Terminée', 'p-green'], refuse: ['Devis refusé', 'p-gray'], annulee: ['Annulée', 'p-gray'] };
+const ST_AFF = { chiffrage: ['Chiffrage', 'p-amber'], attente: ['Attente réponse', 'p-violet'], encours: ['En cours', 'p-blue'], terminee: ['Terminée', 'p-green'], refuse: ['Devis refusé', 'p-gray'], facturee: ['Facturée', 'p-gray'], annulee: ['Annulée', 'p-gray'] };
 const ST_VEH = { demande: ['Demandé', 'p-gray'], rdv: ['RDV pris', 'p-blue'], fait: ['Fait', 'p-green'] };
 const FOURNISSEURS = ['Rexel', 'Sonepar', 'Reboul', 'Ebat', 'Autre'];
 const CRENEAUX_RDV = ['Matin', 'Après-midi', 'Journée'];
@@ -574,8 +574,24 @@ function FAffaire({ sh }) {
       : html`<div class="card" style="padding:12px 14px;display:flex;gap:10px;align-items:center"><span style="flex:1;min-width:0"><b>${c.nom}</b><br/><span class="sub">${[c.adresse, c.cp, c.ville].filter(Boolean).join(' ')}</span></span>${!sh.client && html`<button class="btn sm" onClick=${() => { setCid(''); setQ(''); }}>Changer</button>`}</div>`}
     <label class="f" for="na-t">Intitulé<input id="na-t" class="in" placeholder="Ex. : Armoire de commande ligne 2" value=${titre} onInput=${e => setTitre(e.target.value)}/></label>
     <label class="f" for="na-d">N° de devis Essabora (facultatif)<input id="na-d" class="in" autocomplete="off" placeholder="Ex. : DEV_23614" value=${devis} onInput=${e => setDevis(e.target.value)}/></label>
-    <div class="f">Statut<div class="chips">${Object.entries(ST_AFF).filter(([k]) => k !== 'refuse' && k !== 'annulee').map(([k, v]) => html`<button class=${'chip' + (st === k ? ' on' : '')} onClick=${() => setSt(k)}>${v[0]}</button>`)}</div></div>
+    <div class="f">Statut<div class="chips">${Object.entries(ST_AFF).filter(([k]) => !['refuse', 'annulee', 'facturee'].includes(k)).map(([k, v]) => html`<button class=${'chip' + (st === k ? ' on' : '')} onClick=${() => setSt(k)}>${v[0]}</button>`)}</div></div>
     <button class="btn pri full" disabled=${!c || !titre.trim()} onClick=${ok}>Créer l'affaire</button>`;
+}
+
+/** Passer une affaire directement en « Facturée » (administrateurs, définitif). */
+function FFacturerAffaire({ sh }) {
+  const a = affaire(sh.id); const [fac, setFac] = useState('');
+  if (!a) return html`<${Entete} titre="Facturer"/><div class="empty">Affaire introuvable.</div>`;
+  const itvs = liste('interventions').filter(i => i.affaire === a.id && !estVisite(i) && !['facturee', 'annulee'].includes(i.statut));
+  const planif = itvs.filter(i => ['aplanifier', 'planifiee'].includes(i.statut));
+  const planifiees = planif.filter(i => joursDe(i).length);
+  return html`<${Entete} titre=${'Facturer · ' + (a.numero || a.titre)}/>
+    <p style="margin:0;line-height:1.5">L'affaire « ${a.titre} » passe en <b>Facturée</b>, ainsi que ${itvs.length ? html`<b>${itvs.length} intervention${itvs.length > 1 ? 's' : ''}</b>` : 'aucune intervention (toutes déjà facturées)'}.</p>
+    ${planif.length > 0 && html`<div class="note" role="alert" style="background:var(--brand-soft);color:var(--brand-text)">Attention : ${planif.length} intervention${planif.length > 1 ? 's ne sont' : ' n’est'} pas encore faite${planif.length > 1 ? 's' : ''}${planifiees.length ? ' (' + planifiees.length + ' planifiée' + (planifiees.length > 1 ? 's' : '') + ', retirée' + (planifiees.length > 1 ? 's' : '') + ' du planning et des agendas)' : ''}.</div>`}
+    <label class="f" for="fa-n">N° de facture Essabora (facultatif)<input id="fa-n" class="in" autocomplete="off" value=${fac} onInput=${e => setFac(e.target.value)}/></label>
+    <span class="sub">C'est définitif : on ne peut pas revenir en arrière.</span>
+    <div class="btns"><button class="btn" style="flex:1" onClick=${fermer}>Annuler</button>
+      <${BoutonAttente} class="btn pri" style="flex:1" texte="Facturation…" onClick=${async () => { const r = await direct('affaire.facturer', { id: a.id, facture: fac.trim() }); if (r && r.ok) { fermer(); if (r.info) toast(r.info); } }}>Passer en Facturée<//></div>`;
 }
 
 /** Ligne « N° de devis » modifiable sur une affaire ou une intervention sans affaire. */
@@ -614,8 +630,9 @@ function Affaire({ id }) {
     <div style="display:flex;flex-direction:column;gap:6px"><span class="sub">${a.numero || 'Numéro attribué à la synchronisation'} · <button class="back" style="display:inline;padding:0;min-height:0;color:var(--brand-text);text-align:left" onClick=${() => go('client', { id: a.client })}>${c.nom}</button></span><h1 class="ttl">${a.titre}</h1></div>
     <${LigneDevis} valeur=${a.devis} action="affaire.modifier" id=${id} table="affaires"/>
     ${a.statut === 'annulee' ? html`<div class="note" style="display:flex;flex-direction:column;gap:8px"><span><b>Affaire annulée.</b> Elle n'apparaît plus dans le planning ni les agendas ; les heures déjà saisies restent, avec la mention « ANNULÉE ».</span>
-        ${estAdmin() && html`<${BoutonAttente} class="btn" onClick=${() => direct('affaire.annuler', { id, annuler: false })}>Désarchiver l'affaire<//>`}</div>`
-      : html`<div class="chips" role="group" aria-label="Statut de l'affaire">${Object.entries(ST_AFF).filter(([k]) => k !== 'annulee').map(([k, v]) => html`<button class=${'chip' + (a.statut === k ? ' on' : '')} aria-pressed=${a.statut === k} onClick=${() => setStatut(k)}>${v[0]}</button>`)}</div>`}
+        ${estAdmin() && html`<${BoutonAttente} class="btn" onClick=${async () => { const r = await direct('affaire.annuler', { id, annuler: false }); if (r && r.ok && r.info) toast(r.info); }}>Désarchiver l'affaire<//>`}</div>`
+      : a.statut === 'facturee' ? html`<div class="note"><b>Affaire facturée${a.facture ? ' · facture ' + a.facture : ''}.</b> Elle n'apparaît plus dans les affaires en cours.</div>`
+      : html`<div class="chips" role="group" aria-label="Statut de l'affaire">${Object.entries(ST_AFF).filter(([k]) => !['annulee', 'facturee'].includes(k)).map(([k, v]) => html`<button class=${'chip' + (a.statut === k ? ' on' : '')} aria-pressed=${a.statut === k} onClick=${() => setStatut(k)}>${v[0]}</button>`)}</div>`}
     ${a.dossierUrl && html`<div><a class="btn sm" style="display:inline-flex;text-decoration:none;color:var(--ink)" href=${a.dossierUrl} target="_blank" rel="noopener">Ouvrir le dossier Drive</a></div>`}
     <${SectionItv} affaireId=${id}/>
     <div class="tabs">${tabs.map(([k, l]) => html`<button class=${onglet_ === k ? 'on' : ''} onClick=${() => setOnglet(k)}>${l}</button>`)}</div>
@@ -623,7 +640,8 @@ function Affaire({ id }) {
     ${onglet_ === 'suivi' && html`<${Suivi} a=${a}/>`}
     ${onglet_ === 'fichiers' && html`<${Fichiers} cible=${id} categorie="affaire"/>`}
     ${onglet_ === 'taches' && html`<${Taches} a=${a}/>`}
-    ${estAdmin() && a.statut !== 'annulee' && html`<button class="btn full" style="color:var(--brand-text);margin-top:12px" onClick=${() => ouvrir('confirmer', {
+    ${estAdmin() && !['annulee', 'facturee'].includes(a.statut) && html`<button class="btn full" style="margin-top:12px" onClick=${() => ouvrir('facturerAffaire', { id })}>Passer l'affaire en Facturée…</button>`}
+    ${estAdmin() && !['annulee', 'facturee'].includes(a.statut) && html`<button class="btn full" style="color:var(--brand-text)" onClick=${() => ouvrir('confirmer', {
       texte: 'Annuler l’affaire ' + (a.numero || '') + ' « ' + a.titre + ' » ? Elle et ses interventions passent « Annulée » : retirées du planning et des agendas Google. Les heures déjà saisies restent, avec la mention ANNULÉE. Rien n’est effacé, vous pourrez la désarchiver.',
       ok: () => direct('affaire.annuler', { id, annuler: true }) })}>Annuler l'affaire (créée par erreur)</button>`}`;
 }
@@ -1620,7 +1638,7 @@ function FReconnexion() {
 /* ---------- fenêtres du bas ---------- */
 function Fenetre() {
   const sh = S.sheet; if (!sh) return null;
-  const corps = { agendaEvt: FAgendaEvt, plus: FPlus, utilisateur: FUtilisateur, document: FDocument, voir: FVoir, contact: FContact, confirmer: FConfirmer, affaire: FAffaire, vehicule: FVehicule, vdemande: FVDemande, vrdv: FVRdv, vfait: FVFait, intervention: FIntervention, modifint: FModifInt, facture: FFacture, bon: FBon, planifier: FPlanifier, jour: FJour, materiel: FMateriel, jourHeures: FJourHeures, reconnexion: FReconnexion }[sh.kind];
+  const corps = { facturerAffaire: FFacturerAffaire, agendaEvt: FAgendaEvt, plus: FPlus, utilisateur: FUtilisateur, document: FDocument, voir: FVoir, contact: FContact, confirmer: FConfirmer, affaire: FAffaire, vehicule: FVehicule, vdemande: FVDemande, vrdv: FVRdv, vfait: FVFait, intervention: FIntervention, modifint: FModifInt, facture: FFacture, bon: FBon, planifier: FPlanifier, jour: FJour, materiel: FMateriel, jourHeures: FJourHeures, reconnexion: FReconnexion }[sh.kind];
   return html`<div class="sheet-bg"><div class="sheet" role="dialog" aria-modal="true"><${corps} sh=${sh}/></div></div>`;
 }
 const Entete = ({ titre }) => html`<div class="hd"><h2 class="sec" style="font-size:17px">${titre}</h2><button class="x" aria-label="Fermer" onClick=${fermer}>×</button></div>`;
