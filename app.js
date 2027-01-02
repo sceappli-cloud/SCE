@@ -482,7 +482,7 @@ function Parametres() {
 
 /* ====================================================================== */
 /* ---------- Lot 2 : affaires, notes, suivi, fichiers, tâches, véhicules ---------- */
-const ST_AFF = { chiffrage: ['Chiffrage', 'p-amber'], attente: ['Attente réponse', 'p-violet'], encours: ['En cours', 'p-blue'], terminee: ['Terminée', 'p-green'], refuse: ['Devis refusé', 'p-gray'] };
+const ST_AFF = { chiffrage: ['Chiffrage', 'p-amber'], attente: ['Attente réponse', 'p-violet'], encours: ['En cours', 'p-blue'], terminee: ['Terminée', 'p-green'], refuse: ['Devis refusé', 'p-gray'], annulee: ['Annulée', 'p-gray'] };
 const ST_VEH = { demande: ['Demandé', 'p-gray'], rdv: ['RDV pris', 'p-blue'], fait: ['Fait', 'p-green'] };
 const FOURNISSEURS = ['Rexel', 'Sonepar', 'Reboul', 'Ebat', 'Autre'];
 const CRENEAUX_RDV = ['Matin', 'Après-midi', 'Journée'];
@@ -541,7 +541,7 @@ function Chantiers() {
   const [vueC, setVueC] = useState('encours');
   const [q, setQ] = useState(''); const [st, setSt] = useState('actives');
   const filtres = [['actives', 'En cours et à venir'], ['tout', 'Toutes'], ...Object.entries(ST_AFF).map(([k, v]) => [k, v[0]])];
-  const res = liste('affaires').filter(a => (st === 'tout' || (st === 'actives' ? ['chiffrage', 'attente', 'encours'].includes(a.statut) : a.statut === st))
+  const res = liste('affaires').filter(a => (st === 'tout' ? a.statut !== 'annulee' : (st === 'actives' ? ['chiffrage', 'attente', 'encours'].includes(a.statut) : a.statut === st))
     && (!q || ((client(a.client) || {}).nom + ' ' + a.titre + ' ' + a.numero).toLowerCase().includes(q.toLowerCase())))
     .sort((x, y) => String(y.maj || y.creeLe).localeCompare(String(x.maj || x.creeLe)));
   return html`<h1 class="ttl">Chantiers</h1>
@@ -553,7 +553,7 @@ function Chantiers() {
     <input class="in" type="search" aria-label="Rechercher une affaire" placeholder="Rechercher une affaire ou un client…" value=${q} onInput=${e => setQ(e.target.value)}/>
     <div class="chips">${filtres.map(([k, l]) => html`<button class=${'chip' + (st === k ? ' on' : '')} onClick=${() => setSt(k)}>${l}</button>`)}</div>
     <div class="list">${res.length ? res.map(a => { const reste = liste('taches').filter(t => t.affaire === a.id && !oui(t.fait)).length;
-      return html`<button class="row" onClick=${() => go('affaire', { id: a.id })}><span class="grow"><span class="t">${a.titre}</span><span class="sub">${(client(a.client) || {}).nom || a.client} · ${a.numero || 'numéro en attente'}${reste ? ' · ' + reste + ' à faire' : ''}</span>${Pill(ST_AFF[a.statut] || ST_AFF.chiffrage)}</span>${I.chev}</button>`; })
+      return html`<button class="row" onClick=${() => go('affaire', { id: a.id })}><span class="grow"><span class="t" style=${a.statut === 'annulee' ? STYLE_ANNULE : ''}>${a.titre}</span><span class="sub">${(client(a.client) || {}).nom || a.client} · ${a.numero || 'numéro en attente'}${reste ? ' · ' + reste + ' à faire' : ''}</span>${Pill(ST_AFF[a.statut] || ST_AFF.chiffrage)}</span>${I.chev}</button>`; })
       : html`<div class="empty">Aucune affaire${q || st !== 'tout' ? ' pour ce filtre' : ''}. Créez la première avec le bouton rouge.</div>`}</div>`}
 `;
 }
@@ -574,7 +574,7 @@ function FAffaire({ sh }) {
       : html`<div class="card" style="padding:12px 14px;display:flex;gap:10px;align-items:center"><span style="flex:1;min-width:0"><b>${c.nom}</b><br/><span class="sub">${[c.adresse, c.cp, c.ville].filter(Boolean).join(' ')}</span></span>${!sh.client && html`<button class="btn sm" onClick=${() => { setCid(''); setQ(''); }}>Changer</button>`}</div>`}
     <label class="f" for="na-t">Intitulé<input id="na-t" class="in" placeholder="Ex. : Armoire de commande ligne 2" value=${titre} onInput=${e => setTitre(e.target.value)}/></label>
     <label class="f" for="na-d">N° de devis Essabora (facultatif)<input id="na-d" class="in" autocomplete="off" placeholder="Ex. : DEV_23614" value=${devis} onInput=${e => setDevis(e.target.value)}/></label>
-    <div class="f">Statut<div class="chips">${Object.entries(ST_AFF).filter(([k]) => k !== 'refuse').map(([k, v]) => html`<button class=${'chip' + (st === k ? ' on' : '')} onClick=${() => setSt(k)}>${v[0]}</button>`)}</div></div>
+    <div class="f">Statut<div class="chips">${Object.entries(ST_AFF).filter(([k]) => k !== 'refuse' && k !== 'annulee').map(([k, v]) => html`<button class=${'chip' + (st === k ? ' on' : '')} onClick=${() => setSt(k)}>${v[0]}</button>`)}</div></div>
     <button class="btn pri full" disabled=${!c || !titre.trim()} onClick=${ok}>Créer l'affaire</button>`;
 }
 
@@ -613,14 +613,19 @@ function Affaire({ id }) {
   return html`<${Retour}/>
     <div style="display:flex;flex-direction:column;gap:6px"><span class="sub">${a.numero || 'Numéro attribué à la synchronisation'} · <button class="back" style="display:inline;padding:0;min-height:0;color:var(--brand-text);text-align:left" onClick=${() => go('client', { id: a.client })}>${c.nom}</button></span><h1 class="ttl">${a.titre}</h1></div>
     <${LigneDevis} valeur=${a.devis} action="affaire.modifier" id=${id} table="affaires"/>
-    <div class="chips" role="group" aria-label="Statut de l'affaire">${Object.entries(ST_AFF).map(([k, v]) => html`<button class=${'chip' + (a.statut === k ? ' on' : '')} aria-pressed=${a.statut === k} onClick=${() => setStatut(k)}>${v[0]}</button>`)}</div>
+    ${a.statut === 'annulee' ? html`<div class="note" style="display:flex;flex-direction:column;gap:8px"><span><b>Affaire annulée.</b> Elle n'apparaît plus dans le planning ni les agendas ; les heures déjà saisies restent, avec la mention « ANNULÉE ».</span>
+        ${estAdmin() && html`<${BoutonAttente} class="btn" onClick=${() => direct('affaire.annuler', { id, annuler: false })}>Désarchiver l'affaire<//>`}</div>`
+      : html`<div class="chips" role="group" aria-label="Statut de l'affaire">${Object.entries(ST_AFF).filter(([k]) => k !== 'annulee').map(([k, v]) => html`<button class=${'chip' + (a.statut === k ? ' on' : '')} aria-pressed=${a.statut === k} onClick=${() => setStatut(k)}>${v[0]}</button>`)}</div>`}
     ${a.dossierUrl && html`<div><a class="btn sm" style="display:inline-flex;text-decoration:none;color:var(--ink)" href=${a.dossierUrl} target="_blank" rel="noopener">Ouvrir le dossier Drive</a></div>`}
     <${SectionItv} affaireId=${id}/>
     <div class="tabs">${tabs.map(([k, l]) => html`<button class=${onglet_ === k ? 'on' : ''} onClick=${() => setOnglet(k)}>${l}</button>`)}</div>
     ${onglet_ === 'notes' && html`<${Notes} cible=${id}/>`}
     ${onglet_ === 'suivi' && html`<${Suivi} a=${a}/>`}
     ${onglet_ === 'fichiers' && html`<${Fichiers} cible=${id} categorie="affaire"/>`}
-    ${onglet_ === 'taches' && html`<${Taches} a=${a}/>`}`;
+    ${onglet_ === 'taches' && html`<${Taches} a=${a}/>`}
+    ${estAdmin() && a.statut !== 'annulee' && html`<button class="btn full" style="color:var(--brand-text);margin-top:12px" onClick=${() => ouvrir('confirmer', {
+      texte: 'Annuler l’affaire ' + (a.numero || '') + ' « ' + a.titre + ' » ? Elle et ses interventions passent « Annulée » : retirées du planning et des agendas Google. Les heures déjà saisies restent, avec la mention ANNULÉE. Rien n’est effacé, vous pourrez la désarchiver.',
+      ok: () => direct('affaire.annuler', { id, annuler: true }) })}>Annuler l'affaire (créée par erreur)</button>`}`;
 }
 
 function Notes({ cible }) {
@@ -813,12 +818,15 @@ function FVFait({ sh }) {
 
 /* ====================================================================== */
 /* ---------- Lots 3 et 4 : interventions, visites pour devis, bons, planning ---------- */
-const ST_INT = { aplanifier: ['À planifier', 'p-amber'], planifiee: ['Planifiée', 'p-blue'], encours: ['En cours', 'p-violet'], terminee: ['Terminée', 'p-green'], afacturer: ['À facturer', 'p-red'], facturee: ['Facturée', 'p-gray'] };
+const ST_INT = { aplanifier: ['À planifier', 'p-amber'], planifiee: ['Planifiée', 'p-blue'], encours: ['En cours', 'p-violet'], terminee: ['Terminée', 'p-green'], afacturer: ['À facturer', 'p-red'], facturee: ['Facturée', 'p-gray'], annulee: ['Annulée', 'p-gray'] };
 const ST_VIS = { aplanifier: ['Visite à planifier', 'p-amber'], planifiee: ['Visite planifiée', 'p-blue'], devis_afaire: ['Devis à faire', 'p-amber'], devis_fait: ['Devis fait', 'p-violet'], devis_signe: ['Devis signé', 'p-green'], devis_refuse: ['Devis refusé', 'p-gray'] };
 const CRENEAUX = ['Matin', 'Après-midi', 'Journée', 'Soir'];
 const intervention = id => liste('interventions').find(i => i.id === id);
 const estVisite = i => i.categorie === 'visite';
-const stItv = i => (estVisite(i) ? ST_VIS : ST_INT)[i.statut] || ['?', 'p-gray'];
+const stItv = i => i.statut === 'annulee' ? ['Annulée', 'p-gray'] : (estVisite(i) ? ST_VIS : ST_INT)[i.statut] || ['?', 'p-gray'];
+/** Chantier annulé (intervention annulée, ou son affaire). */
+const estAnnule = id => { const i = intervention(id); if (i) return i.statut === 'annulee' || (i.affaire && (affaire(i.affaire) || {}).statut === 'annulee'); const a = affaire(id); return !!(a && a.statut === 'annulee'); };
+const STYLE_ANNULE = 'opacity:.55;text-decoration:line-through';
 const joursDe = i => String(i.jours || '').split(',').filter(Boolean);
 const equipe = i => [i.tech1, i.tech2].filter(Boolean);
 const nomClient = id => (client(id) || {}).nom || id;
@@ -970,6 +978,13 @@ function Intervention({ id }) {
       html`<button class="btn" onClick=${() => ouvrir('confirmer', { texte: 'Devis refusé ? Le dossier sera clos (historique conservé).', ok: () => statut('devis_refuse') })}>Devis refusé</button>`);
     if (travaux && admin && travaux.statut === 'aplanifier') actions.push(html`<button class="btn pri" onClick=${() => ouvrir('planifier', { id: travaux.id })}>Planifier les travaux</button>`);
   }
+  // Intervention annulée (ou son affaire) : plus aucune action, sauf désarchiver
+  if (estAnnule(id)) {
+    actions.length = 0;
+    if (admin && !i.affaire) actions.push(html`<${BoutonAttente} class="btn" onClick=${() => direct('intervention.annuler', { id, annuler: false })}>Désarchiver l'intervention<//>`);
+  } else if (admin && !i.affaire && i.statut !== 'facturee') actions.push(html`<button class="btn" style="color:var(--brand-text)" onClick=${() => ouvrir('confirmer', {
+    texte: 'Annuler l’intervention ' + (i.numero || '') + ' ? Elle passe « Annulée » : retirée du planning et des agendas Google. Les heures déjà saisies restent, avec la mention ANNULÉE. Rien n’est effacé, vous pourrez la désarchiver.',
+    ok: () => direct('intervention.annuler', { id, annuler: true }) })}>Annuler l'intervention (créée par erreur)</button>`);
   const tabs = visite ? [['notes', 'Notes'], ['fichiers', 'Photos' + (nbFichiers ? ' · ' + nbFichiers : '')]] : [['bons', 'Bons' + (bons.length + (br ? 1 : 0) ? ' · ' + (bons.length + (br ? 1 : 0)) : '')], ['notes', 'Notes'], ['fichiers', 'Photos' + (nbFichiers ? ' · ' + nbFichiers : '')], ...(!i.affaire ? [['taches', 'À faire' + (nbAFaire ? ' · ' + nbAFaire : '')]] : [])];
   const ongEff = tabs.some(t => t[0] === ong) ? ong : tabs[0][0];
   return html`<${Retour}/>
@@ -977,6 +992,7 @@ function Intervention({ id }) {
       <span style="display:flex;gap:6px;flex-wrap:wrap">${Pill(stItv(i))}${visite && Pill(['Visite pour devis', 'p-violet'])}${i.urgence === 'urgente' && Pill(['Urgent', 'p-red'])}</span>
       <span class="sub">${i.numero || 'Numéro attribué à la synchronisation'}${i.facture ? ' · facture ' + i.facture : ''}</span>
       <h1 class="ttl"><button class="back" style="display:inline;padding:0;min-height:0;font:inherit;color:inherit" onClick=${() => go('client', { id: i.client })}>${c.nom}</button></h1></div>
+    ${estAnnule(id) && html`<div class="note"><b>${i.statut === 'annulee' && !i.affaire ? 'Intervention annulée.' : 'Affaire annulée.'}</b> Plus dans le planning ni les agendas ; les heures déjà saisies restent, avec la mention « ANNULÉE ».</div>`}
     ${i.agendaAlerte && admin && html`<div class="note" role="alert" style="background:var(--brand-soft);color:var(--brand-text);display:flex;flex-direction:column;gap:8px">
       <span><b>Google Agenda :</b> ${i.agendaAlerte}.</span>
       <div class="btns"><button class="btn sm" style="flex:1" onClick=${() => { enfiler('intervention.planifier', { id, jours: joursDe(i), creneau: i.creneau, tech1: i.tech1, tech2: i.tech2 }, d => { const x = d.interventions.find(y => y.id === id); x.agendaAlerte = ''; }); toast('Remise dans les agendas Google'); }}>Remettre dans les agendas</button>
@@ -1298,9 +1314,9 @@ function FJour({ sh }) {
 /* ---------- Liste des interventions (administrateurs) ---------- */
 function Interventions() {
   const [q, setQ] = useState(''); const [st, setSt] = useState('actives');
-  const filtres = [['actives', 'En cours'], ['aplanifier', 'À planifier'], ['terminee', 'Terminées'], ['afacturer', 'À facturer'], ['facturee', 'Facturées'], ['visites', 'Visites'], ['tout', 'Toutes']];
+  const filtres = [['actives', 'En cours'], ['aplanifier', 'À planifier'], ['terminee', 'Terminées'], ['afacturer', 'À facturer'], ['facturee', 'Facturées'], ['visites', 'Visites'], ['annulee', 'Annulées'], ['tout', 'Toutes']];
   const res = liste('interventions').filter(i => {
-    const okSt = st === 'tout' || (st === 'visites' ? estVisite(i) : st === 'actives' ? !['facturee', 'devis_refuse', 'devis_signe'].includes(i.statut) : i.statut === st && !estVisite(i));
+    const okSt = st === 'annulee' ? i.statut === 'annulee' : i.statut !== 'annulee' && (st === 'tout' || (st === 'visites' ? estVisite(i) : st === 'actives' ? !['facturee', 'devis_refuse', 'devis_signe'].includes(i.statut) : i.statut === st && !estVisite(i)));
     return okSt && (!q || (nomClient(i.client) + ' ' + i.numero + ' ' + i.description).toLowerCase().includes(q.toLowerCase()));
   }).sort((a, b) => String(b.maj || b.creeLe).localeCompare(String(a.maj || a.creeLe)));
   return html`<${Retour}/><h1 class="ttl">Interventions</h1>
@@ -1309,7 +1325,7 @@ function Interventions() {
     <div class="chips">${filtres.map(([k, l]) => html`<button class=${'chip' + (st === k ? ' on' : '')} onClick=${() => setSt(k)}>${l}</button>`)}</div>
     <div class="list">${res.length ? res.map(i => html`<${LigneItv} i=${i}/>`) : html`<div class="empty">Aucune intervention pour ce filtre.</div>`}</div>`;
 }
-const LigneItv = ({ i }) => html`<button class="row" onClick=${() => go('intervention', { id: i.id })}><span class="grow"><span class="t">${nomClient(i.client)}</span>
+const LigneItv = ({ i }) => html`<button class="row" onClick=${() => go('intervention', { id: i.id })}><span class="grow"><span class="t" style=${i.statut === 'annulee' ? STYLE_ANNULE : ''}>${nomClient(i.client)}</span>
   <span class="sub">${i.numero || 'en attente'} · ${String(i.description || '').slice(0, 70)}</span><span class="sub">${joursDe(i).length ? joursDe(i).map(jourCourt).join(', ') + ' · ' + i.creneau + ' · ' + equipe(i).join('+') : ''}</span>
   <span style="display:flex;gap:6px;flex-wrap:wrap">${Pill(stItv(i))}${estVisite(i) && Pill(['Visite', 'p-violet'])}${i.urgence === 'urgente' && Pill(['Urgent', 'p-red'])}</span></span>${I.chev}</button>`;
 
@@ -1331,13 +1347,14 @@ const nombre = v => Number(String(v == null ? '' : v).replace(',', '.')) || 0;
 const euros = n => (Math.round(n * 100) / 100).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
 /** Nom lisible d'un chantier (affaire ou intervention). */
 function chantierNom(id) {
-  const i = intervention(id); if (i) return nomClient(i.client) + ' · ' + (i.numero || 'intervention') + (i.description ? ' · ' + String(i.description).split('\n')[0].slice(0, 40) : '');
-  const a = affaire(id); return a ? nomClient(a.client) + ' · ' + (a.numero ? a.numero + ' ' : '') + a.titre : '';
+  const ann = estAnnule(id) ? ' · ANNULÉE' : '';
+  const i = intervention(id); if (i) return nomClient(i.client) + ' · ' + (i.numero || 'intervention') + (i.description ? ' · ' + String(i.description).split('\n')[0].slice(0, 40) : '') + ann;
+  const a = affaire(id); return a ? nomClient(a.client) + ' · ' + (a.numero ? a.numero + ' ' : '') + a.titre + ann : '';
 }
 const goChantier = id => intervention(id) ? go('intervention', { id }) : go('affaire', { id });
 /** Chantiers où l'on peut demander du matériel : tous pour un administrateur, sinon ceux où l'on est technicien d'une intervention. */
 function chantiersAutorises() {
-  const itvs = liste('interventions').filter(i => !['facturee', 'devis_refuse'].includes(i.statut));
+  const itvs = liste('interventions').filter(i => !['facturee', 'devis_refuse'].includes(i.statut) && !estAnnule(i.id));
   const mesItv = estAdmin() ? itvs : itvs.filter(i => [i.tech1, i.tech2, i.creePar].includes(moi().id));
   const out = [];
   const affs = new Set(mesItv.filter(i => i.affaire).map(i => i.affaire));
@@ -1477,7 +1494,8 @@ function FJourHeures({ sh }) {
   const [decoucher, setDecoucher] = useState(oui(jr.decoucher));
   const [panier, setPanier] = useState(jr.panier ? oui(jr.panier) : true); const [resto, setResto] = useState(oui(jr.restaurant));
   const chantiers = liste('interventions').filter(i => joursDe(i).includes(sh.date) && equipe(i).includes(sh.qui)).map(i => ({ id: i.id, nom: chantierNom(i.id) + (devisDe(i.id) ? ' · ' + devisDe(i.id) : '') }));
-  const autres = liste('interventions').filter(i => !['facturee', 'devis_refuse'].includes(i.statut) && !chantiers.some(c => c.id === i.id)).map(i => ({ id: i.id, nom: chantierNom(i.id) + (devisDe(i.id) ? ' · ' + devisDe(i.id) : '') })).sort((x, y) => x.nom.localeCompare(y.nom));
+  const dejaSaisis = existantes.map(l => l.chantier).filter(Boolean);   // un chantier annulé déjà saisi reste affiché
+  const autres = liste('interventions').filter(i => !['facturee', 'devis_refuse'].includes(i.statut) && (!estAnnule(i.id) || dejaSaisis.includes(i.id)) && !chantiers.some(c => c.id === i.id)).map(i => ({ id: i.id, nom: chantierNom(i.id) + (devisDe(i.id) ? ' · ' + devisDe(i.id) : '') })).sort((x, y) => x.nom.localeCompare(y.nom));
   const setL = (n, k, v) => setLignes(ls => ls.map((l, j) => j === n ? Object.assign({}, l, { [k]: v }) : l));
   const total = lignes.reduce((s, l) => s + nombre(l.heures), 0);
   const estChantier = a => /chantier|intervention/i.test(a);
